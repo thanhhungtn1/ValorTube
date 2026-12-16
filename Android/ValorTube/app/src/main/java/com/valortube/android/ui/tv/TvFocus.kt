@@ -66,12 +66,11 @@ class TvFocusMemory {
 
 val LocalTvFocusMemory = staticCompositionLocalOf<TvFocusMemory?> { null }
 
-/** Creates and registers a [FocusRequester] under [key] while composed. */
+/** Registers an existing [FocusRequester] under [key] while composed. */
 @Composable
-fun tvFocusKey(key: String?): FocusRequester {
+fun tvRegisterFocusKey(key: String?, requester: FocusRequester): FocusRequester {
     val memory = LocalTvFocusMemory.current
-    val requester = remember { FocusRequester() }
-    DisposableEffect(key, requester) {
+    DisposableEffect(key, requester, memory) {
         if (key != null && memory != null) memory.requesters[key] = requester
         onDispose {
             if (key != null && memory?.requesters?.get(key) === requester) memory.requesters.remove(key)
@@ -79,6 +78,11 @@ fun tvFocusKey(key: String?): FocusRequester {
     }
     return requester
 }
+
+/** Creates and registers a [FocusRequester] under [key] while composed. */
+@Composable
+fun tvFocusKey(key: String?): FocusRequester =
+    tvRegisterFocusKey(key, remember { FocusRequester() })
 
 /**
  * Short-tween focus zoom (110ms, ytm-rs tuning for weak TV GPUs): the

@@ -397,6 +397,10 @@ fun TvApp(
                             onPlay = { v, q -> actions.playVideo(v, q) },
                             onOpenChannel = { u, n -> nav(TvDestination.Channel(u, n)) },
                             onOpenPlaylist = { nav(TvDestination.Playlist(it)) },
+                            onOpenDrawer = {
+                                drawerRestore = true
+                                drawerOpen = true
+                            },
                         )
                         TvDestination.Subs -> TvSubscriptionsPage(
                             container = container,

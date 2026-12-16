@@ -136,10 +136,13 @@ pub struct Comment {
     pub emojis: Vec<(String, String)>,
     /// GIF or sticker posted with the comment: (URL, width / height)
     pub image: Option<(String, f32)>,
+    // Kept for parity with desktop src/api/types.rs; Android handles comment actions in Kotlin.
+    #[allow(dead_code)]
     pub(crate) actions: CommentActions,
 }
 
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
 pub(crate) struct CommentActions {
     pub like: Vec<String>,
     pub unlike: Vec<String>,
@@ -156,7 +159,10 @@ pub struct CommentPage {
     pub count_text: Option<String>,
     pub sort_top_token: Option<String>,
     pub sort_new_token: Option<String>,
+    // Kept for parity with desktop src/api/types.rs.
+    #[allow(dead_code)]
     pub(crate) create_params: Option<String>,
+    #[allow(dead_code)]
     pub(crate) account: Option<std::sync::Arc<()>>,
 }
 

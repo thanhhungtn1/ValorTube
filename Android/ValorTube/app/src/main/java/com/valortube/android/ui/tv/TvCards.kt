@@ -138,6 +138,8 @@ fun TvCard(
     externalFocusRequester: FocusRequester? = null,
     forceFocused: Boolean? = null,
     cardWidth: Dp = 244.dp,
+    focusedScale: Float = 1.07f,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onFocused: ((VideoItem) -> Unit)? = null,
     onFocusLost: (() -> Unit)? = null,
@@ -146,8 +148,7 @@ fun TvCard(
     var focused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val memory = LocalTvFocusMemory.current
-    val internalRequester = tvFocusKey(memoryKey)
-    val focusRequester = externalFocusRequester ?: internalRequester
+    val focusRequester = tvRegisterFocusKey(memoryKey, externalFocusRequester ?: remember { FocusRequester() })
     // A screen driving focus from a single source (TV search) passes
     // forceFocused; its value wins over this card's remembered state,
     // which can stick if a blur callback is ever missed.
@@ -162,8 +163,8 @@ fun TvCard(
     // forever (verified on Sabrina with probe boxes).
     Box(
         modifier
-            .width(cardWidth)
-            .tvFocusZoom(1.07f) { isFocused ->
+            .then(if (cardWidth != Dp.Unspecified) Modifier.width(cardWidth) else Modifier)
+            .tvFocusZoom(focusedScale) { isFocused ->
                 val wasFocused = focused
                 focused = isFocused
                 if (isFocused) {
@@ -185,13 +186,13 @@ fun TvCard(
             )
             .background(if (shownFocused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background)
             .focusRequester(focusRequester)
+            .tvActivateOnCenter(onClick)
             // Explicit focusable BEFORE the clickable: on this Compose
             // version a requester in front of clickable's implicit
             // focusable never grants (verified on Sabrina — the same
             // request in front of an explicit focusable() grants).
             .focusable()
             .focusProperties { canFocus = false }
-            .tvActivateOnCenter(onClick)
             .clickable(onClick = onClick),
     ) {
         Column(Modifier.padding(6.dp)) {
@@ -209,14 +210,14 @@ fun TvCard(
             }
             if (video.isLive) {
                 Text(
-                    "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                    "LIVE", fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(if (compact) 6.dp else 8.dp)
                         .clip(RoundedCornerShape(5.dp)).background(Color(0xFFFF0033)).padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             } else if (video.durationSec > 0) {
                 Text(
-                    Format.duration(video.durationSec), fontSize = 13.sp, color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                    Format.duration(video.durationSec), fontSize = if (compact) 11.sp else 13.sp, color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(if (compact) 6.dp else 8.dp)
                         .clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.82f)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -226,24 +227,25 @@ fun TvCard(
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().height(68.dp).padding(top = 8.dp)) {
+        Column(Modifier.fillMaxWidth().height(if (compact) 62.dp else 68.dp).padding(top = if (compact) 6.dp else 8.dp)) {
             Text(
                 video.title,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontSize = if (compact) 14.sp else 15.sp,
+                lineHeight = if (compact) 18.sp else 20.sp,
                 fontWeight = if (shownFocused) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = if (shownFocused) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(if (compact) 2.dp else 3.dp))
             Text(
                 listOfNotNull(
                     video.channelName.ifBlank { null },
                     video.viewCount.takeIf { it >= 0 }?.let { Format.views(it) },
                     video.uploadedText,
                 ).joinToString(" • "),
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.5.sp else 12.sp,
+                lineHeight = if (compact) 15.sp else 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (shownFocused) 1f else 0.72f),

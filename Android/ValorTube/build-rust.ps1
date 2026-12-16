@@ -69,33 +69,39 @@ if (-not (Test-Path $arm64So)) {
     throw "Expected compiled shared library not found at $arm64So"
 }
 
-$bindgenLib = $arm64So
-if ($Release) {
-    Write-Host "Building unstripped host rusttube-android-ffi for UniFFI metadata extraction..."
-    $ErrorActionPreference = "Continue"
-    & cargo build --manifest-path $manifestPath -p rusttube-android-ffi
-    $ErrorActionPreference = "Stop"
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-    $hostDll = Join-Path $repoRoot "crates\target\debug\rusttube_android_ffi.dll"
-    $hostSo = Join-Path $repoRoot "crates\target\debug\librusttube_android_ffi.so"
-    if (Test-Path $hostDll) {
-        $bindgenLib = $hostDll
-    } elseif (Test-Path $hostSo) {
-        $bindgenLib = $hostSo
-    }
-}
-
-Write-Host "Generating UniFFI Kotlin bindings from $bindgenLib..."
+Write-Host "Generating UniFFI Kotlin bindings from $arm64So..."
 $ErrorActionPreference = "Continue"
-& cargo run --manifest-path $manifestPath --bin uniffi-bindgen -- generate `
-    --library $bindgenLib `
+& cargo run --manifest-path $manifestPath -p uniffi-bindgen --bin uniffi-bindgen -- generate `
+    --library $arm64So `
     --language kotlin `
+    --no-format `
     --out-dir $kotlinOutDir
 $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
+}
+
+$generatedKt = Join-Path $kotlinOutDir "uniffi\rusttube_android_ffi\rusttube_android_ffi.kt"
+if (-not (Test-Path $generatedKt) -or (Get-Item $generatedKt).Length -eq 0) {
+    throw "UniFFI binding generation did not produce a non-empty file at $generatedKt"
+}
+
+if ($Release) {
+    $llvmStrip = Get-ChildItem -Path (Join-Path $env:ANDROID_NDK_HOME "toolchains\llvm\prebuilt\*\bin\llvm-strip.exe") |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $llvmStrip) {
+        throw "llvm-strip.exe not found under $env:ANDROID_NDK_HOME"
+    }
+    Write-Host "Stripping copied jniLibs with llvm-strip..."
+    foreach ($abi in $Abis) {
+        $soPath = Join-Path $jniLibsDir "$abi\librusttube_android_ffi.so"
+        if (Test-Path $soPath) {
+            & $llvmStrip --strip-unneeded $soPath
+            if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+            }
+        }
+    }
 }
 
 Write-Host "Rust Android build and UniFFI binding generation succeeded."

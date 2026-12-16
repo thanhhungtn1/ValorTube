@@ -1,0 +1,9 @@
+[package]
+name = "uniffi-bindgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Host CLI helper to generate Kotlin bindings from librusttube_android_ffi.so"
+
+[dependencies]
+uniffi = { version = "0.29", features = ["cli"] }

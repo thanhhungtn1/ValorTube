@@ -241,6 +241,8 @@ pub fn get_text(url: &str) -> Result<String> {
 
 /// Playback tracking URLs carry account data. Do not forward their headers to
 /// redirects, and keep the reporter's network wait bounded.
+// Kept for parity with desktop src/api/http.rs; Android sends watch pings from Kotlin.
+#[allow(dead_code)]
 pub(super) fn tracking_status(url: &str, headers: &[(&str, &str)]) -> std::result::Result<u16, ureq::Error> {
     let mut req = agent().get(url)
         .config()
@@ -291,6 +293,8 @@ pub fn post_json_status(url: &str, body: &Value, headers: &[(&str, &str)]) -> Re
     send_json_status(agent().post(url), body, headers)
 }
 
+// Kept for parity with desktop src/api/http.rs.
+#[allow(dead_code)]
 pub(super) fn post_session_json(url: &str, body: &Value, headers: &[(&str, &str)]) -> Result<(u16, Value)> {
     let request = agent().post(url).config().max_redirects(0).build();
     send_json_status(request, body, headers)

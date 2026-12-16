@@ -7,16 +7,12 @@ description = "UniFFI bindings exposing rusttube-core to the Android Kotlin/Comp
 
 [lib]
 name = "rusttube_android_ffi"
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
+crate-type = ["cdylib"]
 
 [dependencies]
 anyhow = "1"
 log = "0.4"
-uniffi = { version = "0.29", features = ["cli"] }
+uniffi = "0.29"
 rusttube-core = { path = "../rusttube-core" }
 
 [target.'cfg(target_os = "android")'.dependencies]

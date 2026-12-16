@@ -37,22 +37,27 @@ jobs:
         with:
           tool: cargo-ndk
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "crates -> target"
+
       - name: Build Rust core and Kotlin bindings
         run: |
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
             -o Android/ValorTube/app/src/main/jniLibs --platform 26 \
             build --manifest-path crates/Cargo.toml -p rusttube-android-ffi --release
-          cargo build --manifest-path crates/Cargo.toml -p rusttube-android-ffi
-          cargo run --manifest-path crates/Cargo.toml --bin uniffi-bindgen -- generate \
-            --library crates/target/debug/librusttube_android_ffi.so \
-            --language kotlin --out-dir Android/ValorTube/app/src/main/java
+          cargo run --manifest-path crates/Cargo.toml -p uniffi-bindgen --bin uniffi-bindgen -- generate \
+            --library Android/ValorTube/app/src/main/jniLibs/arm64-v8a/librusttube_android_ffi.so \
+            --language kotlin --no-format --out-dir Android/ValorTube/app/src/main/java
+          llvm_strip=$(find "$ANDROID_HOME/ndk" -name llvm-strip | sort -V | tail -n1)
+          "$llvm_strip" --strip-unneeded Android/ValorTube/app/src/main/jniLibs/*/*.so
           cargo test --manifest-path crates/Cargo.toml -p rusttube-core
 
       - name: Run Android unit tests
         working-directory: Android/ValorTube
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --no-daemon
+          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --tests "com.valortube.android.TvSearchUiTest" --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'

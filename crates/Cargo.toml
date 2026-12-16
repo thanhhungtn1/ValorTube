@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["rusttube-core", "rusttube-android-ffi"]
+members = ["rusttube-core", "rusttube-android-ffi", "uniffi-bindgen"]
 
 [workspace.package]
 version = "1.3.0"
@@ -10,4 +10,7 @@ license = "MIT"
 [profile.release]
 opt-level = "s"
 lto = "thin"
-strip = "symbols"
+# Keep .symtab in crates/target/ so uniffi-bindgen can inspect the release
+# Android .so without a separate host build; build-rust.ps1 / CI strip the
+# copied jniLibs/*/*.so files with NDK llvm-strip right after bindgen.
+strip = "debuginfo"
