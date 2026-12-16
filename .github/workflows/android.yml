@@ -79,7 +79,7 @@ jobs:
           version=$(grep -m1 '^val appVersion' app/build.gradle.kts | cut -d'"' -f2)
           mkdir -p ../../dist
           apk=$(find app/build/outputs/apk/release -name "*.apk" | head -n1)
-          cp "$apk" "../../dist/StreamTube-Android-${version}.apk"
+          cp "$apk" "../../dist/ValorTube-Android-${version}.apk"
           ls -lh "../../dist/"
 
       - name: Verify APK signature
@@ -88,18 +88,18 @@ jobs:
           ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
         run: |
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
-          "$apksigner" verify --verbose dist/StreamTube-Android-*.apk
+          "$apksigner" verify --verbose dist/ValorTube-Android-*.apk
           expected=$(printf '%s' "$ANDROID_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           if [ -z "$expected" ]; then
             echo "::error::ANDROID_CERT_SHA256 secret is empty"; exit 1
           fi
-          if ! "$apksigner" verify --print-certs dist/StreamTube-Android-*.apk | tr '[:upper:]' '[:lower:]' | grep -qF "$expected"; then
+          if ! "$apksigner" verify --print-certs dist/ValorTube-Android-*.apk | tr '[:upper:]' '[:lower:]' | grep -qF "$expected"; then
             echo "::error::APK signing certificate does not match ANDROID_CERT_SHA256"; exit 1
           fi
 
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
-          name: streamtube-android
-          path: dist/StreamTube-Android-*.apk
+          name: valortube-android
+          path: dist/ValorTube-Android-*.apk
           if-no-files-found: error

@@ -52,17 +52,17 @@ class AppUpdaterTest {
         version = version,
         name = "Valor Tube $version",
         notes = "Fixes and improvements",
-        apkName = "StreamTube-Android-$version.apk",
-        apkUrl = "https://github.com/$repo/releases/download/$tag/StreamTube-Android-$version.apk",
+        apkName = "ValorTube-Android-$version.apk",
+        apkUrl = "https://github.com/$repo/releases/download/$tag/ValorTube-Android-$version.apk",
         apkSize = 1024L,
         sha256 = sha,
     )
 
     @Test
     fun extractsVersionFromApkName() {
-        assertEquals("1.0.0", AppUpdater.extractApkVersion("StreamTube-Android-1.0.0.apk"))
-        assertEquals("1.2.3-beta.1", AppUpdater.extractApkVersion("StreamTube-Android-1.2.3-beta.1.apk"))
-        assertNull(AppUpdater.extractApkVersion("StreamTube-Android.apk"))
+        assertEquals("1.0.0", AppUpdater.extractApkVersion("ValorTube-Android-1.0.0.apk"))
+        assertEquals("1.2.3-beta.1", AppUpdater.extractApkVersion("ValorTube-Android-1.2.3-beta.1.apk"))
+        assertNull(AppUpdater.extractApkVersion("ValorTube-Android.apk"))
     }
 
     @Test
@@ -86,8 +86,8 @@ class AppUpdaterTest {
                 "prerelease": false,
                 "assets": [
                   {
-                    "name": "StreamTube-Android-9.9.9.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v9.9.9/StreamTube-Android-9.9.9.apk",
+                    "name": "ValorTube-Android-9.9.9.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v9.9.9/ValorTube-Android-9.9.9.apk",
                     "size": 100,
                     "digest": "sha256:$validSha"
                   }
@@ -99,8 +99,8 @@ class AppUpdaterTest {
                 "prerelease": true,
                 "assets": [
                   {
-                    "name": "StreamTube-Android-2.0.0-beta.1.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v2.0.0-beta.1/StreamTube-Android-2.0.0-beta.1.apk",
+                    "name": "ValorTube-Android-2.0.0-beta.1.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v2.0.0-beta.1/ValorTube-Android-2.0.0-beta.1.apk",
                     "size": 100,
                     "digest": "sha256:$validSha"
                   }
@@ -112,14 +112,14 @@ class AppUpdaterTest {
                 "prerelease": false,
                 "assets": [
                   {
-                    "name": "../StreamTube-Android-1.9.0.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.9.0/StreamTube-Android-1.9.0.apk",
+                    "name": "../ValorTube-Android-1.9.0.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.9.0/ValorTube-Android-1.9.0.apk",
                     "size": 100,
                     "digest": "sha256:$validSha"
                   },
                   {
-                    "name": "StreamTube-Android-1.9.0.apk",
-                    "browser_download_url": "https://github.com/thanhhungtn1/RustTubeAndroid/releases/download/android-v1.9.0/StreamTube-Android-1.9.0.apk",
+                    "name": "ValorTube-Android-1.9.0.apk",
+                    "browser_download_url": "https://github.com/thanhhungtn1/RustTubeAndroid/releases/download/android-v1.9.0/ValorTube-Android-1.9.0.apk",
                     "size": 100,
                     "digest": "sha256:$validSha"
                   }
@@ -131,8 +131,8 @@ class AppUpdaterTest {
                 "prerelease": false,
                 "assets": [
                   {
-                    "name": "StreamTube-Android-1.8.0.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.8.0/StreamTube-Android-1.8.0.apk",
+                    "name": "ValorTube-Android-1.8.0.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.8.0/ValorTube-Android-1.8.0.apk",
                     "size": 100
                   }
                 ]
@@ -149,8 +149,8 @@ class AppUpdaterTest {
                     "size": 10
                   },
                   {
-                    "name": "StreamTube-Android-1.4.0.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/desktop-v1.4.0/StreamTube-Android-1.4.0.apk",
+                    "name": "ValorTube-Android-1.4.0.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/desktop-v1.4.0/ValorTube-Android-1.4.0.apk",
                     "size": 200,
                     "digest": "sha256:$otherSha"
                   }
@@ -163,8 +163,8 @@ class AppUpdaterTest {
                 "body": "Android notes",
                 "assets": [
                   {
-                    "name": "StreamTube-Android-1.4.0.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.4.0/StreamTube-Android-1.4.0.apk",
+                    "name": "ValorTube-Android-1.4.0.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.4.0/ValorTube-Android-1.4.0.apk",
                     "size": 200
                   },
                   {
@@ -179,7 +179,7 @@ class AppUpdaterTest {
 
         val source = GitHubUpdateSource(updatesDir = tempFolder.newFolder("updates"), repo = repo)
         val picked = source.parseLatestRelease(fixture, currentVersion = "1.3.0") {
-            "${validSha.uppercase()}  *StreamTube-Android-1.4.0.apk\n"
+            "${validSha.uppercase()}  *ValorTube-Android-1.4.0.apk\n"
         }
         assertNotNull(picked)
         assertEquals("android-v1.4.0", picked!!.tag)
@@ -206,8 +206,8 @@ class AppUpdaterTest {
                 "prerelease": false,
                 "assets": [
                   {
-                    "name": "StreamTube-Android-1.4.0.apk",
-                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.4.0/StreamTube-Android-1.4.0.apk",
+                    "name": "ValorTube-Android-1.4.0.apk",
+                    "browser_download_url": "https://github.com/$repo/releases/download/android-v1.4.0/ValorTube-Android-1.4.0.apk",
                     "size": 200,
                     "digest": "sha256:nothex"
                   },
@@ -224,7 +224,7 @@ class AppUpdaterTest {
         val source = GitHubUpdateSource(updatesDir = tempFolder.newFolder("updates-bad-hex"), repo = repo)
         val invalidHex = "z".repeat(64)
         val picked = source.parseLatestRelease(fixture, currentVersion = "1.3.0") {
-            "$invalidHex  StreamTube-Android-1.4.0.apk\n"
+            "$invalidHex  ValorTube-Android-1.4.0.apk\n"
         }
         assertNull(picked)
     }
@@ -383,7 +383,7 @@ class AppUpdaterTest {
     @Test
     fun preflightFailuresSurfaceClearErrorsAndClearRetryFlag() = runTest {
         val rel = testRelease()
-        val apkFile = tempFolder.newFile("StreamTube-Android-1.3.1.apk")
+        val apkFile = tempFolder.newFile("ValorTube-Android-1.3.1.apk")
         val cases = listOf(
             InstallResult.CorruptApk,
             InstallResult.WrongPackage("com.other.app"),
@@ -420,7 +420,7 @@ class AppUpdaterTest {
     @Test
     fun needsPermissionSetsOneShotResumeRetryWithoutLooping() = runTest {
         val rel = testRelease()
-        val apkFile = tempFolder.newFile("StreamTube-Android-1.3.1-perm.apk")
+        val apkFile = tempFolder.newFile("ValorTube-Android-1.3.1-perm.apk")
         val prefs = FakePrefsStore()
         val source = FakeUpdateSource(
             fetchResult = Result.success(rel),

@@ -55,8 +55,8 @@ class UpdateDialogTest {
         version = "1.3.1",
         name = "Valor Tube 1.3.1",
         notes = "Faster TV focus and verified updates.",
-        apkName = "StreamTube-Android-1.3.1.apk",
-        apkUrl = "https://github.com/thanhhungtn1/ValorTube/releases/download/android-v1.3.1/StreamTube-Android-1.3.1.apk",
+        apkName = "ValorTube-Android-1.3.1.apk",
+        apkUrl = "https://github.com/thanhhungtn1/ValorTube/releases/download/android-v1.3.1/ValorTube-Android-1.3.1.apk",
         apkSize = 1024L,
         sha256 = "a".repeat(64),
     )
@@ -161,7 +161,7 @@ class UpdateDialogTest {
     @Test
     fun readyToInstallShowsInstallButton() {
         var installedFile: File? = null
-        val apk = File("StreamTube-Android-1.3.1.apk")
+        val apk = File("ValorTube-Android-1.3.1.apk")
         host {
             AppUpdateDialog(
                 state = UpdateState.ReadyToInstall(sampleRelease, apk),
