@@ -14,7 +14,7 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-val appVersion = "1.0.0"
+val appVersion = "1.0.1"
 val appVersionCode = appVersion.substringBefore('-').split('.')
     .let { p ->
         (p.getOrNull(0)?.toIntOrNull() ?: 0) * 10_000 +

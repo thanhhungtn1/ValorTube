@@ -71,7 +71,7 @@ See [`Android/FORM_FACTORS.md`](Android/FORM_FACTORS.md) for the full form-facto
 
 ## Install
 
-Download the latest signed APK (**`ValorTube-Android-1.0.0.apk`**) from the [Releases page](https://github.com/thanhhungtn1/ValorTube/releases) and open it on Android 8.0+ (API 26+). If you have an issue, please [open an issue](https://github.com/thanhhungtn1/ValorTube/issues).
+Download the latest signed APK (**`ValorTube-Android-<version>.apk`**) from the [Releases page](https://github.com/thanhhungtn1/ValorTube/releases) and open it on Android 8.0+ (API 26+). If you have an issue, please [open an issue](https://github.com/thanhhungtn1/ValorTube/issues).
 
 Once `1.0.0` (or newer) is installed, future releases can be updated directly inside the app via *Settings → About → Updates*. (If upgrading from an older local build signed with a different key, perform a one-time uninstall before installing `1.0.0`.)
 
@@ -80,7 +80,7 @@ Once `1.0.0` (or newer) is installed, future releases can be updated directly in
 Every release APK is built on GitHub Actions runners with `SHA256SUMS.txt` and a signed build provenance attestation. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify ValorTube-Android-1.0.0.apk --repo thanhhungtn1/ValorTube
+gh attestation verify ValorTube-Android-<version>.apk --repo thanhhungtn1/ValorTube
 ```
 
 You can also check the APK's SHA-256 against `SHA256SUMS.txt` or inspect its signing certificate (`CN=Valor Tube, O=thanhhungtn1, C=VN`, SHA-256 `3dbf24d1e0a1bd9223faa69ef428fd21a2b748959546289272a4c293449ff7b6`).
