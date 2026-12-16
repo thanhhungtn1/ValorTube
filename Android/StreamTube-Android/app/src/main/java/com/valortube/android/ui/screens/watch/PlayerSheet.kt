@@ -210,7 +210,7 @@ fun PlayerSheet(
         val miniH = miniHeight
         val miniW = miniH * 16f / 9f
         val collapsedTop = (fullH - bottomBarHeight - miniH).coerceAtLeast(0.dp)
-        val topPad = if (sheet.fullscreen) 0.dp else (statusTop * p).coerceAtLeast(0.dp)
+        val topPad = if (sheet.fullscreen || isCar) 0.dp else (statusTop * p).coerceAtLeast(0.dp)
         val sheetHorizPad = if (isPhone) (12.dp * (1f - p)).coerceAtLeast(0.dp) else 0.dp
         val sheetTop = lerp(collapsedTop, 0.dp, p)
         val sheetH = lerp(miniH, fullH, p).coerceAtLeast(0.dp)

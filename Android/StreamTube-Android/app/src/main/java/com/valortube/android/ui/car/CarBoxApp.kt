@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,9 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.valortube.android.AppContainer
 import com.valortube.android.data.ResolvedLink
@@ -373,8 +377,6 @@ fun CarBoxApp(
         }
         Box(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                // Keep the whole shell below the system status bar.
-                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
                 .pointerInput(Unit) { detectTapGestures(onTap = { dismissKeyboard() }) },
         ) {
             com.valortube.android.ui.components.GlassBackdrop(
@@ -382,6 +384,12 @@ fun CarBoxApp(
                 paused = sheet.fullscreen,
                 modifier = Modifier.fillMaxSize(),
             )
+            Box(
+                Modifier.fillMaxSize()
+                    // Keep the whole car shell clear of all system bars (including persistent
+                    // left/right/bottom car-launcher taskbars on Android 9) and display cutouts.
+                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
+            ) {
             Row(
                 Modifier.fillMaxSize()
                     .padding(bottom = if (hasPlayer && !sheet.fullscreen) playerBarH + 12.dp else 0.dp),
@@ -463,7 +471,7 @@ fun CarBoxApp(
                         },
                         onBack = { dismissKeyboard(); pop() },
                     )
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                         saveableHolder.SaveableStateProvider(dest.stateKey()) {
                         when (val d = dest) {
                             CarDest.Home -> HomeScreen()
@@ -529,6 +537,7 @@ fun CarBoxApp(
                     modifier = Modifier.widthIn(max = 520.dp),
                     action = data.visuals.actionLabel?.let { label -> { TextButton(onClick = { data.performAction() }) { Text(label, color = MaterialTheme.colorScheme.secondary) } } },
                 ) { Text(data.visuals.message, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
             }
         }
 
@@ -677,7 +686,7 @@ private fun CarTopBar(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     Row(
-        Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().height(72.dp).zIndex(1f).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

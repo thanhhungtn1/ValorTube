@@ -4,9 +4,19 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -14,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
@@ -25,6 +37,11 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.ui.ActivityHooks
@@ -33,13 +50,17 @@ import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalFormFactor
+import com.valortube.android.ui.LocalHideMainTopBar
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.car.CarBoxApp
+import com.valortube.android.ui.components.ChipRow
+import com.valortube.android.ui.components.HideOnScrollScaffold
 import com.valortube.android.ui.components.extractArtworkColors
 import com.valortube.android.ui.screens.search.SearchScreen
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -237,6 +258,118 @@ class SearchAndCarUiTest {
         compose.waitForIdle()
 
         compose.onNode(hasContentDescription("Collapse sidebar")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = ULTRA_SHORT_CAR_QUALIFIERS)
+    fun carLeftTaskbarInsetKeepsSidebarAndToggleClear() {
+        hostCar()
+        compose.waitForIdle()
+
+        val density = compose.density.density
+        val leftPx = (72f * density).toInt()
+        val topPx = (24f * density).toInt()
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, topPx, 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(leftPx, 0, 0, 0))
+            .build()
+        compose.runOnUiThread {
+            ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets)
+            compose.activity.findViewById<android.view.View>(android.R.id.content)?.let {
+                ViewCompat.dispatchApplyWindowInsets(it, insets)
+            }
+        }
+        compose.waitForIdle()
+
+        val homeBounds = compose.onNode(hasContentDescription("Home")).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected CarSidebar to clear left taskbar inset (left=${homeBounds.left}, expected >= $leftPx)",
+            homeBounds.left >= leftPx - 1f,
+        )
+        assertTrue(
+            "Expected CarSidebar to clear top status bar inset (top=${homeBounds.top}, expected >= $topPx)",
+            homeBounds.top >= topPx - 1f,
+        )
+
+        val collapseBounds = compose.onNode(hasContentDescription("Collapse sidebar")).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected Collapse sidebar button to sit right of sidebar (left=${collapseBounds.left}, leftPx=$leftPx)",
+            collapseBounds.left >= leftPx + 75f * density,
+        )
+
+        compose.onRoot().performTouchInput { click(collapseBounds.center) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+
+        val expandBounds = compose.onNode(hasContentDescription("Expand sidebar")).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected Expand sidebar button to stay clear of left taskbar inset (left=${expandBounds.left}, expected >= $leftPx)",
+            expandBounds.left >= leftPx - 1f,
+        )
+
+        compose.onRoot().performTouchInput { click(expandBounds.center) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+
+        compose.onNode(hasContentDescription("Collapse sidebar")).assertExists()
+        val restoredHomeBounds = compose.onNode(hasContentDescription("Home")).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected restored CarSidebar to clear left taskbar inset (left=${restoredHomeBounds.left}, expected >= $leftPx)",
+            restoredHomeBounds.left >= leftPx - 1f,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = ULTRA_SHORT_CAR_QUALIFIERS)
+    fun carScrolledHomeHeaderDoesNotBlockSidebarToggle() {
+        var toggleClicks = 0
+        var chipClicks = 0
+        compose.setContent {
+            val s by c.settings.settings.collectAsState()
+            StreamTubeTheme(s) {
+                CompositionLocalProvider(
+                    LocalFormFactor provides FormFactor.CarBox,
+                    LocalHideMainTopBar provides true,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp)) {
+                            IconButton(
+                                onClick = { toggleClicks++ },
+                                modifier = Modifier.size(56.dp).semantics { contentDescription = "Toggle sidebar" },
+                            ) {}
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            HideOnScrollScaffold(header = {
+                                ChipRow(
+                                    listOf("All", "Recently uploaded", "Gaming"),
+                                    0,
+                                    { chipClicks++ },
+                                    Modifier.padding(bottom = 8.dp),
+                                )
+                            }) { padding ->
+                                LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                                    items(30) { i -> Text("Row $i", Modifier.fillMaxWidth().height(64.dp)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onRoot().performTouchInput {
+            swipeUp(startY = bottom * 0.85f, endY = bottom * 0.25f)
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+
+        val toggleBounds = compose.onNode(hasContentDescription("Toggle sidebar")).fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performTouchInput { click(toggleBounds.center) }
+        compose.waitForIdle()
+
+        assertEquals("Expected top bar toggle button to receive tap after scrolling", 1, toggleClicks)
+        assertEquals("Expected scrolled ChipRow not to intercept top bar tap", 0, chipClicks)
     }
 
     @Test
