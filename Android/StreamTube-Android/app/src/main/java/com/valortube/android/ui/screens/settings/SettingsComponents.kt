@@ -46,6 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.theme.StreamTubeTheme
+import com.valortube.android.ui.tv.LocalTvFocusMemory
 import com.valortube.android.ui.tv.tvActivateOnCenter
+import com.valortube.android.ui.tv.tvFocusKey
 
 /** One row of a settings page. [search] is the text the settings search matches. */
 sealed class PrefItem(val title: String, val search: String) {
@@ -107,24 +112,50 @@ sealed class PrefItem(val title: String, val search: String) {
 }
 
 @Composable
-fun PrefList(items: List<PrefItem>, modifier: Modifier = Modifier, header: (@Composable () -> Unit)? = null) {
+fun PrefList(
+    items: List<PrefItem>,
+    modifier: Modifier = Modifier,
+    firstItemMemoryKey: String? = null,
+    categoryKey: String? = null,
+    header: (@Composable () -> Unit)? = null,
+) {
+    val firstFocusableIndex = remember(items) {
+        items.indexOfFirst {
+            it is PrefItem.Toggle || it is PrefItem.Choice || it is PrefItem.Input || it is PrefItem.Action
+        }
+    }
     LazyColumn(modifier, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)) {
-        if (header != null) item("header") { header() }
-        itemsIndexed(items, key = { i, it -> "$i:${it.title}" }) { _, item -> PrefRow(item) }
+        if (header != null) item("header", contentType = "header") { header() }
+        itemsIndexed(
+            items,
+            key = { i, it -> "$i:${it.title}" },
+            contentType = { _, it -> it::class.simpleName },
+        ) { i, item ->
+            val memoryKey = when {
+                i == firstFocusableIndex && firstItemMemoryKey != null -> firstItemMemoryKey
+                categoryKey != null && item !is PrefItem.Group && item !is PrefItem.Custom -> "settings:cat:$categoryKey:$i"
+                else -> null
+            }
+            PrefRow(item, memoryKey = memoryKey)
+        }
     }
 }
 
 @Composable
-fun PrefRow(item: PrefItem) {
+fun PrefRow(
+    item: PrefItem,
+    memoryKey: String? = null,
+    focusRequester: FocusRequester? = null,
+) {
     when (item) {
         is PrefItem.Group -> Text(
             item.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp),
         )
-        is PrefItem.Toggle -> ToggleRow(item)
-        is PrefItem.Choice -> ChoiceRow(item)
-        is PrefItem.Input -> InputRow(item)
-        is PrefItem.Action -> ActionRow(item)
+        is PrefItem.Toggle -> ToggleRow(item, memoryKey, focusRequester)
+        is PrefItem.Choice -> ChoiceRow(item, memoryKey, focusRequester)
+        is PrefItem.Input -> InputRow(item, memoryKey, focusRequester)
+        is PrefItem.Action -> ActionRow(item, memoryKey, focusRequester)
         is PrefItem.Custom -> item.content()
     }
 }
@@ -138,24 +169,50 @@ internal fun BaseRow(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     leading: (@Composable () -> Unit)? = null,
     role: Role? = null,
+    memoryKey: String? = null,
+    focusRequester: FocusRequester? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, label = "prefAlpha")
     val isTv = LocalFormFactor.current == FormFactor.Tv
     var focused by remember { mutableStateOf(false) }
+    val memory = LocalTvFocusMemory.current
+    val registeredRequester = if (isTv && onClick != null) tvFocusKey(memoryKey) else null
     val interactionModifier = if (onClick != null) {
         if (isTv) {
             Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (focused) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .onFocusChanged { focused = it.isFocused }
-                .focusable()
+                .border(
+                    if (focused) 2.dp else 0.dp,
+                    if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    RoundedCornerShape(12.dp),
+                )
+                .then(if (registeredRequester != null) Modifier.focusRequester(registeredRequester) else Modifier)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onFocusChanged {
+                    val now = it.isFocused || it.hasFocus
+                    focused = now
+                    if (now && memoryKey != null && memory != null) memory.lastKey = memoryKey
+                }
                 .tvActivateOnCenter { if (enabled) onClick() }
+                .focusable()
+                .focusProperties { canFocus = false }
                 .clickable(enabled = enabled, role = role, onClick = onClick)
         } else {
             Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
         }
     } else Modifier
+    val effectiveTitleColor = if (isTv && focused && titleColor == MaterialTheme.colorScheme.onSurface) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        titleColor
+    }
+    val effectiveSummaryColor = if (isTv && focused) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
             .then(interactionModifier)
@@ -165,10 +222,10 @@ internal fun BaseRow(
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(18.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = effectiveTitleColor)
             if (!summary.isNullOrBlank()) {
                 Spacer(Modifier.size(2.dp))
-                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = effectiveSummaryColor)
             }
         }
         if (trailing != null) { Spacer(Modifier.width(16.dp)); trailing() }
@@ -176,11 +233,12 @@ internal fun BaseRow(
 }
 
 @Composable
-private fun ToggleRow(p: PrefItem.Toggle) {
+private fun ToggleRow(p: PrefItem.Toggle, memoryKey: String? = null, focusRequester: FocusRequester? = null) {
     BaseRow(
         p.title, if (p.checked) p.summaryOn else p.summaryOff, p.enabled,
         onClick = { p.onChange(!p.checked) }, role = Role.Switch,
         leading = { PrefIcon(settingIcon(p.title)) },
+        memoryKey = memoryKey, focusRequester = focusRequester,
     ) {
         Switch(p.checked, onCheckedChange = null, enabled = p.enabled)
     }
@@ -197,7 +255,7 @@ internal fun ColorDot(color: Color) {
 }
 
 @Composable
-private fun ChoiceRow(p: PrefItem.Choice) {
+private fun ChoiceRow(p: PrefItem.Choice, memoryKey: String? = null, focusRequester: FocusRequester? = null) {
     var open by rememberSaveable { mutableStateOf(false) }
     val chevron by animateFloatAsState(if (open) 180f else 0f, label = "choiceChevron")
     val current = p.options.getOrNull(p.selected).orEmpty()
@@ -205,6 +263,7 @@ private fun ChoiceRow(p: PrefItem.Choice) {
         p.title, p.summary ?: p.description, p.enabled, onClick = { open = true },
         leading = { if (p.leading != null) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { ColorDot(p.leading) } else PrefIcon(settingIcon(p.title)) },
         role = Role.DropdownList,
+        memoryKey = memoryKey, focusRequester = focusRequester,
         trailing = {
             Box {
                 Row(
@@ -258,9 +317,9 @@ private fun ChoiceRow(p: PrefItem.Choice) {
 }
 
 @Composable
-private fun InputRow(p: PrefItem.Input) {
+private fun InputRow(p: PrefItem.Input, memoryKey: String? = null, focusRequester: FocusRequester? = null) {
     var open by rememberSaveable { mutableStateOf(false) }
-    BaseRow(p.title, p.summary, p.enabled, onClick = { open = true }, leading = { PrefIcon(settingIcon(p.title)) })
+    BaseRow(p.title, p.summary, p.enabled, onClick = { open = true }, leading = { PrefIcon(settingIcon(p.title)) }, memoryKey = memoryKey, focusRequester = focusRequester)
     if (open) {
         var text by rememberSaveable { mutableStateOf(p.value) }
         AlertDialog(
@@ -280,13 +339,14 @@ private fun InputRow(p: PrefItem.Input) {
 }
 
 @Composable
-private fun ActionRow(p: PrefItem.Action) {
+private fun ActionRow(p: PrefItem.Action, memoryKey: String? = null, focusRequester: FocusRequester? = null) {
     var confirming by remember { mutableStateOf(false) }
     BaseRow(
         p.title, p.summary, p.enabled,
         onClick = { if (p.confirm != null) confirming = true else p.onClick() },
         titleColor = if (p.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         leading = { PrefIcon(p.icon ?: settingIcon(p.title), if (p.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+        memoryKey = memoryKey, focusRequester = focusRequester,
     )
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },

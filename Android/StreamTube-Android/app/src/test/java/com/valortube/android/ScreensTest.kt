@@ -1146,3 +1146,140 @@ class TvHomeChipsDpadTest {
         compose.onNode(hasText("Subscriptions")).assertExists()
     }
 }
+
+/** Verifies TV Settings root & category D-pad navigation, focus landing, and search bar escape. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w960dp-h540dp-normal-long-notround-land-television-night-320dpi-notouch-keyshidden-dpad")
+class TvSettingsDpadTest {
+    private val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val rules: org.junit.rules.RuleChain = org.junit.rules.RuleChain
+        .outerRule(
+            object : org.junit.rules.ExternalResource() {
+                override fun before() {
+                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+                }
+            },
+        )
+        .around(composeRule)
+
+    private val compose get() = composeRule
+    private val c get() = ApplicationProvider.getApplicationContext<StreamTubeApp>().container
+
+    @org.junit.Before fun warmUp() {
+        warmUpNativeGraphics()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun tvSettingsNavigationAndSearchDpad() {
+        val hooks = object : ActivityHooks {
+            override val isInPictureInPicture = false
+            override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {}
+            override fun ensureMediaSession() {}
+        }
+        val keyboardInputMode = object : androidx.compose.ui.input.InputModeManager {
+            override val inputMode = androidx.compose.ui.input.InputMode.Keyboard
+            override fun requestInputMode(inputMode: androidx.compose.ui.input.InputMode) = true
+        }
+        compose.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalInputModeManager provides keyboardInputMode) {
+                StreamTubeTheme(c.settings.current) {
+                    com.valortube.android.ui.tv.TvApp(container = c, hooks = hooks, links = emptyFlow())
+                }
+            }
+        }
+
+        // Wait for splash to clear (850ms) without waiting on live network.
+        compose.mainClock.advanceTimeBy(1200)
+        compose.waitForIdle()
+
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            compose.onRoot().performKeyInput {
+                keyDown(key)
+                keyUp(key)
+            }
+            compose.mainClock.advanceTimeBy(250)
+            compose.waitForIdle()
+        }
+
+        fun pressBack() {
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+        }
+
+        fun assertFocusedText(text: String) {
+            compose.onAllNodes(hasText(text)).filter(androidx.compose.ui.test.isFocused()).assertCountEquals(1)
+        }
+
+        // Open sidebar drawer -> select Settings -> landing focus lands on "Sign in" (settings list), NOT search field.
+        pressBack()
+        compose.onNode(hasText("Subscriptions")).assertExists()
+        repeat(4) { press(androidx.compose.ui.input.key.Key.DirectionDown) }
+        assertFocusedText("Settings")
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        assertFocusedText("Sign in")
+
+        // Single DirectionDown steps cleanly row-by-row (1 focus stop per BaseRow).
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("General")
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("Feed & content")
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("Player")
+
+        // Single Center opens Player category and lands focus on first interactive setting row.
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertFocusedText("Default quality on Wi-Fi")
+
+        // Navigate down to "Remember last quality" and toggle it with a single Center press.
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("Default quality on mobile data")
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("Remember last quality")
+        val before = c.settings.settings.value.rememberQuality
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        compose.waitUntil(10_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+            c.settings.settings.value.rememberQuality != before
+        }
+
+        // Back to Settings root -> Up focuses "Search settings" pill -> Down returns to "Sign in" without trapping focus.
+        pressBack()
+        assertFocusedText("Sign in")
+        press(androidx.compose.ui.input.key.Key.DirectionUp)
+        assertFocusedText("Search settings")
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        assertFocusedText("Sign in")
+
+        // Center on "Search settings" enters edit mode; typing filters results; Down exits edit mode to first result.
+        press(androidx.compose.ui.input.key.Key.DirectionUp)
+        assertFocusedText("Search settings")
+        press(androidx.compose.ui.input.key.Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNode(hasSetTextAction()).performTextInput("autoplay")
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        compose.onNode(hasText("Autoplay next video")).assertExists()
+
+        press(androidx.compose.ui.input.key.Key.DirectionDown)
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        assertFocusedText("Autoplay next video")
+    }
+}

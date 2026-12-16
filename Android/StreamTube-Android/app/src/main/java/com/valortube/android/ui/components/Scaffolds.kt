@@ -224,10 +224,10 @@ fun BackTopBar(title: String, subtitle: String? = null, actions: @Composable Row
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (formFactor != FormFactor.CarBox) {
+        if (formFactor == FormFactor.Phone) {
             IconButton(onClick = { app.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
         }
-        Column(Modifier.weight(1f).padding(start = if (formFactor == FormFactor.CarBox) 16.dp else 4.dp)) {
+        Column(Modifier.weight(1f).padding(start = if (formFactor == FormFactor.Phone) 4.dp else 16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }

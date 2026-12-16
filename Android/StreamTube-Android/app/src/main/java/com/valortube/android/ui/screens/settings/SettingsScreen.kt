@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -12,7 +13,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +69,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,10 +82,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -98,13 +114,16 @@ import com.valortube.android.data.prefs.SbCategory
 import com.valortube.android.data.prefs.SegmentAction
 import com.valortube.android.data.services.SponsorBlock
 import com.valortube.android.ui.AppActions
+import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
+import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.components.AppLogo
 import com.valortube.android.ui.components.BackTopBar
 import com.valortube.android.ui.components.StateMessage
 import com.valortube.android.ui.theme.StreamTubeTheme
+import com.valortube.android.ui.tv.LocalTvFocusMemory
 import com.valortube.android.util.Format
 import com.valortube.android.util.speed
 import kotlinx.coroutines.CoroutineScope
@@ -538,6 +557,8 @@ private fun CaptionPreview(s: AppSettings) {
 @Composable
 private fun BlockedKeywords(s: AppSettings, e: SettingsEnv) {
     var text by rememberSaveable { mutableStateOf("") }
+    val isTv = LocalFormFactor.current == FormFactor.Tv
+    val focusManager = LocalFocusManager.current
     fun add() {
         val k = text.trim()
         if (k.isNotEmpty()) e.set(K.blockedKeywords, s.blockedKeywords + k)
@@ -551,7 +572,18 @@ private fun BlockedKeywords(s: AppSettings, e: SettingsEnv) {
             text, { text = it }, singleLine = true, placeholder = { Text("Add a keyword") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
             trailingIcon = { TextButton(onClick = { add() }, enabled = text.isNotBlank()) { Text("Add") } },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(
+                if (isTv) {
+                    Modifier.onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); true }
+                            Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); true }
+                            else -> false
+                        }
+                    }
+                } else Modifier,
+            ),
         )
         if (s.blockedKeywords.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             s.blockedKeywords.sorted().forEach { k ->
@@ -689,7 +721,12 @@ fun SettingsScreen(category: String?) {
         if (cat == null) RootSettings(s, env) else {
             BackTopBar(cat.title)
             Box(Modifier.fillMaxSize()) {
-                PrefList(categoryItems(cat.key, s, env), Modifier.fillMaxSize())
+                PrefList(
+                    categoryItems(cat.key, s, env),
+                    Modifier.fillMaxSize(),
+                    firstItemMemoryKey = "settings:cat:${cat.key}:first",
+                    categoryKey = cat.key,
+                )
                 busy?.let { BusyBanner(it, Modifier.align(Alignment.BottomCenter)) }
             }
         }
@@ -711,33 +748,51 @@ private fun BusyBanner(text: String, modifier: Modifier) {
 @Composable
 private fun RootSettings(s: AppSettings, env: SettingsEnv) {
     var query by rememberSaveable { mutableStateOf("") }
+    val isTv = LocalFormFactor.current == FormFactor.Tv
+    val searchResultFirstFocus = remember { FocusRequester() }
     BackTopBar("Settings")
-    Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-            .background(StreamTubeTheme.extra.chip).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Search settings", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-            BasicTextField(
-                query, { query = it }, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
-            )
+    if (isTv) {
+        TvSettingsSearchBar(
+            query = query,
+            onQueryChange = { query = it },
+            searchResultFirstFocus = searchResultFirstFocus,
+        )
+    } else {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                .background(StreamTubeTheme.extra.chip).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Search settings", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                BasicTextField(
+                    query, { query = it }, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) { Icon(Icons.Outlined.Close, "Clear") }
         }
-        if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) { Icon(Icons.Outlined.Close, "Clear") }
     }
     AnimatedContent(query.isBlank(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "settingsSearch") { browsing ->
         if (browsing) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "account") { AccountEntry(env) }
-            items(SETTINGS_CATEGORIES, key = { it.key }) { cat ->
-                BaseRow(cat.title, cat.summary, onClick = { env.actions.openSettings(cat.key) }, leading = {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                        Icon(cat.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    }
-                })
+            item(key = "account", contentType = "account") {
+                AccountEntry(env, memoryKey = if (isTv) "settings:root:first" else null)
+            }
+            items(SETTINGS_CATEGORIES, key = { it.key }, contentType = { "category" }) { cat ->
+                BaseRow(
+                    cat.title,
+                    cat.summary,
+                    onClick = { env.actions.openSettings(cat.key) },
+                    memoryKey = if (isTv) "settings:root:${cat.key}" else null,
+                    leading = {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                            Icon(cat.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                        }
+                    },
+                )
             }
         } else {
             // Build category items lazily when searching so browsing doesn't allocate every row.
@@ -746,18 +801,248 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
             val results = all.flatMap { (cat, items) ->
                 items.filter { it !is PrefItem.Group && words.all { w -> it.search.lowercase().contains(w) || cat.title.lowercase().contains(w) } }.map { cat to it }
             }
+            val firstFocusableIndex = remember(results) {
+                results.indexOfFirst { (_, it) ->
+                    it is PrefItem.Toggle || it is PrefItem.Choice || it is PrefItem.Input || it is PrefItem.Action
+                }
+            }
             if (results.isEmpty()) StateMessage(Icons.Outlined.Tune, "No settings match your search")
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 var last: SettingsCategory? = null
                 results.forEachIndexed { i, (cat, item) ->
                     if (cat != last) {
                         last = cat
-                        item(key = "h:${cat.key}") {
+                        item(key = "h:${cat.key}", contentType = "header") {
                             Text(cat.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 4.dp))
                         }
                     }
-                    item(key = "r:$i:${item.title}") { PrefRow(item) }
+                    item(key = "r:$i:${item.title}", contentType = item::class.simpleName) {
+                        PrefRow(
+                            item,
+                            memoryKey = if (isTv) "settings:search:$i" else null,
+                            focusRequester = if (isTv && i == firstFocusableIndex) searchResultFirstFocus else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    searchResultFirstFocus: FocusRequester,
+) {
+    var editingSearch by remember { mutableStateOf(false) }
+    var pendingFocusTarget by remember { mutableStateOf<String?>(null) }
+    var barFocused by remember { mutableStateOf(false) }
+    var clearFocused by remember { mutableStateOf(false) }
+    val searchBarFocus = remember { FocusRequester() }
+    val searchFieldFocus = remember { FocusRequester() }
+    val clearFocus = remember { FocusRequester() }
+    val memory = LocalTvFocusMemory.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun focusListStart(): Boolean {
+        val focused = if (query.isBlank()) {
+            memory?.request("settings:root:first") == true
+        } else {
+            runCatching { searchResultFirstFocus.requestFocus() }.getOrDefault(false)
+        }
+        return focused || focusManager.moveFocus(FocusDirection.Down)
+    }
+
+    fun exitEditToList() {
+        keyboard?.hide()
+        editingSearch = false
+        if (!focusListStart()) pendingFocusTarget = "list"
+    }
+
+    BackHandler(enabled = editingSearch) {
+        keyboard?.hide()
+        editingSearch = false
+        pendingFocusTarget = "bar"
+    }
+
+    LaunchedEffect(editingSearch, pendingFocusTarget) {
+        if (editingSearch) {
+            runCatching { searchFieldFocus.requestFocus() }
+            keyboard?.show()
+        } else if (pendingFocusTarget != null) {
+            val target = pendingFocusTarget
+            pendingFocusTarget = null
+            when (target) {
+                "list" -> if (!focusListStart()) runCatching { searchBarFocus.requestFocus() }
+                "bar" -> runCatching { searchBarFocus.requestFocus() }
+            }
+        }
+    }
+
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!editingSearch) {
+            Row(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(if (barFocused) MaterialTheme.colorScheme.primaryContainer else StreamTubeTheme.extra.chip)
+                    .border(
+                        if (barFocused) 2.dp else 0.dp,
+                        if (barFocused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        RoundedCornerShape(28.dp),
+                    )
+                    .focusRequester(searchBarFocus)
+                    .onFocusChanged {
+                        barFocused = it.isFocused || it.hasFocus
+                        if (barFocused) memory?.lastKey = "settings:root:search"
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                editingSearch = true
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                focusListStart()
+                                true
+                            }
+                            Key.DirectionUp -> true
+                            Key.DirectionRight -> if (query.isNotEmpty()) {
+                                runCatching { clearFocus.requestFocus() }
+                                true
+                            } else false
+                            else -> false
+                        }
+                    }
+                    .focusable()
+                    .focusProperties { canFocus = false }
+                    .clickable { editingSearch = true }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Search,
+                    null,
+                    tint = if (barFocused) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = query.ifEmpty { "Search settings" },
+                    color = when {
+                        barFocused -> MaterialTheme.colorScheme.onPrimaryContainer
+                        query.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                )
+            }
+            if (query.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (clearFocused) MaterialTheme.colorScheme.primaryContainer else StreamTubeTheme.extra.chip)
+                        .border(
+                            if (clearFocused) 2.dp else 0.dp,
+                            if (clearFocused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            CircleShape,
+                        )
+                        .focusRequester(clearFocus)
+                        .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    runCatching { searchBarFocus.requestFocus() }
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    focusListStart()
+                                    true
+                                }
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    onQueryChange("")
+                                    runCatching { searchBarFocus.requestFocus() }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .focusProperties { canFocus = false }
+                        .clickable {
+                            onQueryChange("")
+                            runCatching { searchBarFocus.requestFocus() }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        "Clear",
+                        tint = if (clearFocused) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            var hadFieldFocus by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(StreamTubeTheme.extra.chip)
+                    .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Search settings", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { exitEditToList() },
+                            onDone = { exitEditToList() },
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                            .focusRequester(searchFieldFocus)
+                            .onFocusChanged {
+                                val focusedNow = it.isFocused || it.hasFocus
+                                if (focusedNow) {
+                                    hadFieldFocus = true
+                                } else if (hadFieldFocus) {
+                                    editingSearch = false
+                                    keyboard?.hide()
+                                }
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionDown, Key.Enter, Key.NumPadEnter -> {
+                                        exitEditToList()
+                                        true
+                                    }
+                                    Key.Escape -> {
+                                        keyboard?.hide()
+                                        editingSearch = false
+                                        pendingFocusTarget = "bar"
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                    )
                 }
             }
         }
@@ -766,12 +1051,13 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
 
 /** The account row at the top of Settings, like ReVanced's account entry. */
 @Composable
-private fun AccountEntry(env: SettingsEnv) {
+private fun AccountEntry(env: SettingsEnv, memoryKey: String? = null) {
     val account by env.c.account.account.collectAsState(null)
     BaseRow(
         account?.name ?: "Sign in",
         account?.let { listOfNotNull(it.handle, "Google account, sync and sign-out").joinToString(" · ") } ?: "Like, subscribe and comment with your YouTube account",
         onClick = { env.actions.openAccount() },
+        memoryKey = memoryKey,
         leading = {
             if (account?.avatar != null) com.valortube.android.ui.components.Avatar(account?.avatar, 40.dp)
             else Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {

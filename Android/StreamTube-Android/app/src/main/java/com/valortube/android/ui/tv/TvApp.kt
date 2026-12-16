@@ -77,8 +77,10 @@ import com.valortube.android.AppContainer
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.ui.ActivityHooks
 import com.valortube.android.ui.AppActions
+import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
+import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.screens.settings.SettingsScreen
 import kotlinx.coroutines.delay
@@ -143,6 +145,7 @@ private fun TvDestination.landingKey(): String? = when (this) {
     is TvDestination.Search -> "search:field"
     TvDestination.Subs -> "subs:first"
     TvDestination.You -> "you:first"
+    is TvDestination.Settings -> if (category == null) "settings:root:first" else "settings:cat:$category:first"
     TvDestination.Account -> "account:primary"
     is TvDestination.Channel -> "channel:subscribe"
     is TvDestination.Playlist, is TvDestination.LocalPlaylist -> "playlist:play"
@@ -314,8 +317,8 @@ fun TvApp(
         if (watchVideo != null || drawerOpen) return@LaunchedEffect
         val previous = memory.lastKey
         // Shelves load async; retry the remembered/landing item for a few seconds.
-        repeat(12) {
-            delay(300)
+        repeat(12) { attempt ->
+            delay(if (attempt == 0) 60L else 300L)
             if (drawerOpen || watchVideo != null) return@LaunchedEffect
             if (memory.lastKey != previous && memory.lastKey != null) return@LaunchedEffect
             if (memory.request(previous) || memory.request(route.landingKey())) return@LaunchedEffect
@@ -337,6 +340,7 @@ fun TvApp(
     CompositionLocalProvider(
         LocalTvFocusMemory provides memory,
         LocalBringIntoViewSpec provides TvBringIntoViewSpec,
+        LocalFormFactor provides FormFactor.Tv,
         LocalContainer provides container,
         LocalSettings provides settings,
         LocalActions provides actions,
