@@ -46,6 +46,7 @@ class AppContainer(val context: Context) {
     val downloads = DownloadRepository(context, db, settings)
     val engagement = com.valortube.android.data.Engagement(this)
     val accountSync = com.valortube.android.data.account.AccountSync(account, library)
+    val updater = com.valortube.android.data.update.AppUpdater(context, scope, settings)
 
     /** Country of the device's current location (Region ▸ Automatic); null until resolved. */
     val deviceRegion = MutableStateFlow<String?>(null)

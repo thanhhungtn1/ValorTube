@@ -8,6 +8,7 @@ import com.valortube.android.data.db.PlaylistVideo
 import com.valortube.android.data.db.SavedPlaylist
 import com.valortube.android.data.db.SearchQuery
 import com.valortube.android.data.db.Subscription
+import com.valortube.android.data.prefs.K
 import com.valortube.android.data.prefs.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -247,7 +248,7 @@ object FullBackup {
             })
         }
         val file = BackupFile(
-            settings = encodeSettings(settings.snapshot()),
+            settings = encodeSettings(settings.snapshot().filterKeys { it != K.lastUpdateCheck.name }),
             subscriptions = subs.map { BackupChannel(it.channelUrl, it.channelId, it.name, it.avatar, it.subscribedAt) },
             history = history.map { h ->
                 BackupHistory(BackupVideo(h.videoId, h.title, h.channelName, h.channelUrl, h.thumbnail, h.durationSec), h.watchedAt, h.positionMs, h.watchCount, h.isShort)
@@ -281,7 +282,7 @@ object FullBackup {
         f.searches.forEach { db.misc().addSearch(SearchQuery(it)) }
         f.blocked.forEach { db.misc().block(BlockedChannel(it.url, it.name)) }
         val restoredSettings = f.settings.isNotEmpty()
-        if (restoredSettings) settings.restore(decodeSettings(f.settings))
+        if (restoredSettings) settings.restore(decodeSettings(f.settings).filterKeys { it != K.lastUpdateCheck.name })
         return RestoreResult(newSubs, f.history.size, lists, restoredSettings)
     }
 }

@@ -11,8 +11,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0078D6" alt="macOS, Windows and Linux">
-  <img src="https://img.shields.io/github/v/release/amitskr/RustTube?include_prereleases&sort=semver&label=release" alt="Latest release">
-  <a href="https://github.com/amitskr/RustTube/releases"><img src="https://img.shields.io/github/downloads/amitskr/RustTube/total?label=downloads&color=FF0033&cacheSeconds=3600" alt="Total downloads"></a>
+  <img src="https://img.shields.io/github/v/release/thanhhungtn1/ValorTube?include_prereleases&sort=semver&label=release" alt="Latest release">
+  <a href="https://github.com/thanhhungtn1/ValorTube/releases"><img src="https://img.shields.io/github/downloads/thanhhungtn1/ValorTube/total?label=downloads&color=FF0033&cacheSeconds=3600" alt="Total downloads"></a>
   <img src="https://img.shields.io/badge/built%20with-Rust-B7410E" alt="Rust">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
@@ -177,8 +177,8 @@ the GPU like the browser does. Results depend on the video, resolution and hardw
 
 ## Install
 
-Get the latest build from the [Releases page](https://github.com/amitskr/RustTube/releases).
-If something doesn't work, please [open an issue](https://github.com/amitskr/RustTube/issues).
+Get the latest build from the [Releases page](https://github.com/thanhhungtn1/ValorTube/releases).
+If something doesn't work, please [open an issue](https://github.com/thanhhungtn1/ValorTube/issues).
 
 **macOS (Apple Silicon & Intel)**:
 1. Download `RustTube-<version>-macos.dmg`.
@@ -251,15 +251,15 @@ and each file has a signed build provenance attestation that ties it to the work
 run that built it. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify RustTube-1.3.0-macos.dmg --repo amitskr/RustTube
+gh attestation verify RustTube-1.3.0-macos.dmg --repo thanhhungtn1/ValorTube
 ```
 
 Check a download against those before running it. The in-app updater also checks
 the installer's SHA-256 before running it.
 
-## Stream Tube for Android
+## Valor Tube for Android
 
-The `Android/StreamTube-Android/` directory contains the native Android app (version `1.2.0`, Android 8.0+ / API 26+), built with **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room**, and **NewPipeExtractor**. Google TV and car AI-box support is documented in [`Android/FORM_FACTORS.md`](Android/FORM_FACTORS.md). Before building the APK, run `Android/StreamTube-Android/build-rust.ps1` once to compile the shared Rust core (`crates/`) for Android and generate its UniFFI Kotlin bindings. Download the signed **`StreamTube-Android-1.2.0.apk`** from the [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases) page.
+The `Android/StreamTube-Android/` directory contains the native Android app (version `1.3.0`, Android 8.0+ / API 26+), built with **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room**, and **NewPipeExtractor**. Google TV and car AI-box support is documented in [`Android/FORM_FACTORS.md`](Android/FORM_FACTORS.md). Before building the APK, run `Android/StreamTube-Android/build-rust.ps1` once to compile the shared Rust core (`crates/`) for Android and generate its UniFFI Kotlin bindings. Download the signed **`StreamTube-Android-1.3.0.apk`** from the [Releases](https://github.com/thanhhungtn1/ValorTube/releases) page.
 
 <p align="center">
   <img src="docs/screenshots/android.png" alt="Stream Tube Android — Watch Player" width="260" />
@@ -299,9 +299,9 @@ You need:
 Then:
 
 ```sh
-# Clone your fork
-git clone https://github.com/amitskr/RustTube.git
-cd RustTube
+# Clone the repository
+git clone https://github.com/thanhhungtn1/ValorTube.git
+cd ValorTube
 
 # Build the release binary
 cargo build --release

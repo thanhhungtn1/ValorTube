@@ -25,14 +25,39 @@ jobs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Tag matches versionName
         id: v
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(grep -m1 'versionName' Android/StreamTube-Android/app/build.gradle.kts | cut -d'"' -f2)
+          version=$(grep -m1 '^val appVersion' Android/StreamTube-Android/app/build.gradle.kts | cut -d'"' -f2)
           if [ "$TAG" != "android-v$version" ]; then
             echo "::error::tag $TAG does not match versionName ($version)"
+            exit 1
+          fi
+          vc_of() {
+            local base=${1%%-*}
+            IFS='.' read -r maj min pat _ <<< "$base"
+            echo $(( ${maj:-0} * 10000 + ${min:-0} * 100 + ${pat:-0} ))
+          }
+          current_vc=$(vc_of "$version")
+          if [ "$current_vc" -le 4 ]; then
+            echo "::error::versionCode ($current_vc) must be greater than legacy versionCode 4"
+            exit 1
+          fi
+          max_prev=4
+          for t in $(git tag -l 'android-v*'); do
+            [ "$t" = "$TAG" ] && continue
+            t_ver=${t#android-v}
+            t_vc=$(vc_of "$t_ver")
+            if [ "$t_vc" -gt "$max_prev" ]; then
+              max_prev=$t_vc
+            fi
+          done
+          if [ "$current_vc" -le "$max_prev" ]; then
+            echo "::error::versionCode ($current_vc) must be strictly greater than highest prior android-v* versionCode ($max_prev)"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -77,7 +102,7 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           notes="Android/RELEASE_NOTES.md"
-          args=(--title "Stream Tube for Android $VERSION" --verify-tag --latest=false)
+          args=(--title "Valor Tube for Android $VERSION" --verify-tag --latest=false)
           if [ -f "$notes" ]; then args+=(--notes-file "$notes"); else args+=(--generate-notes); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber

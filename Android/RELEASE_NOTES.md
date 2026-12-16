@@ -1,13 +1,10 @@
-## Stream Tube for Android 1.2.0
+## Valor Tube for Android 1.3.0
 
-Download **StreamTube-Android-1.2.0.apk** below and open it to install (Android 8.0 or newer). If an earlier version is installed, the app offers this update itself. From here on the Android and desktop apps share version numbers.
+Download **StreamTube-Android-1.3.0.apk** below and open it to install (Android 8.0 or newer).
+
+> **Upgrading from a pre-1.3.0 local build:** Release builds starting with `1.3.0` are signed with a new dedicated release key (`valor-release.jks`). Android requires a **one-time uninstall** of any pre-1.3.0 build before installing `1.3.0`. From `1.3.0` onward, in-app updates are fetched from `thanhhungtn1/ValorTube` and upgrade in place.
 
 ### New
-- **End screen cards.** The videos, playlists and channels a creator places over the last seconds of a video show where YouTube shows them; tap one to open it (Settings › Player › End screen cards).
-- **Up next countdown.** When a video ends with autoplay on, "Up next in 5" shows the next video with *Cancel* and *Play now*.
-- **More videos in fullscreen.** Swipe up on the video (or tap *More videos*) for a row of recommended videos; swipe down to hide it.
-- **Autoplay switch and captions button** at the top of the player, like YouTube's. The captions button is always there and says so when a video has none.
-
-### Fixed
-- In fullscreen, opening comments, chapters or live chat moves the whole video into the space on the left instead of covering part of it.
-- The update prompt shows the Android release notes.
+- **In-app APK updater across phone, TV, and car.** Checks `thanhhungtn1/ValorTube` on startup (throttled to every 6 hours, deferred past the first-launch location prompt, and skipped in debug builds) or manually in *Settings › About › Updates*.
+- **End-to-end verification before install.** Requires a valid SHA-256 checksum at release parse time, verifies download size and SHA-256 digest into a temporary file before promoting it, and pre-flights the APK's package ID, `versionCode`, and signing certificate against the installed app.
+- **TV and car support.** Full D-pad focus and 56dp+ car touch targets in the update dialog and *Settings › About*, plus automatic cleanup after `MY_PACKAGE_REPLACED`.

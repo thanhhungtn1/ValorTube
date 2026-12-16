@@ -158,6 +158,9 @@ data class AppSettings(
     val proxyHost: String = "",
     val proxyPort: Int = 0,
     // Updates
+    val checkUpdates: Boolean = true,
+    val deleteApkAfterInstall: Boolean = true,
+    val lastUpdateCheck: Long = 0L,
 ) {
     fun sbAction(c: SbCategory): SegmentAction = sbActions[c.key] ?: c.default
 }
@@ -247,6 +250,9 @@ object K {
     val proxyType = stringPreferencesKey("proxy_type")
     val proxyHost = stringPreferencesKey("proxy_host")
     val proxyPort = intPreferencesKey("proxy_port")
+    val checkUpdates = booleanPreferencesKey("check_updates")
+    val deleteApkAfterInstall = booleanPreferencesKey("delete_apk_after_install")
+    val lastUpdateCheck = longPreferencesKey("last_update_check")
     fun speedFor(channelUrl: String) = floatPreferencesKey("speed:" + channelUrl.substringAfterLast('/'))
 }
 
@@ -349,6 +355,9 @@ fun Preferences.toSettings(): AppSettings {
         proxyType = this[K.proxyType] ?: d.proxyType,
         proxyHost = this[K.proxyHost] ?: d.proxyHost,
         proxyPort = this[K.proxyPort] ?: d.proxyPort,
+        checkUpdates = this[K.checkUpdates] ?: d.checkUpdates,
+        deleteApkAfterInstall = this[K.deleteApkAfterInstall] ?: d.deleteApkAfterInstall,
+        lastUpdateCheck = this[K.lastUpdateCheck] ?: d.lastUpdateCheck,
     )
 }
 

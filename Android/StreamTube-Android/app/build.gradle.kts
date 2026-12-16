@@ -14,6 +14,18 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+val appVersion = "1.3.0"
+val appVersionCode = appVersion.substringBefore('-').split('.')
+    .let { p ->
+        (p.getOrNull(0)?.toIntOrNull() ?: 0) * 10_000 +
+        (p.getOrNull(1)?.toIntOrNull() ?: 0) * 100 +
+        (p.getOrNull(2)?.toIntOrNull() ?: 0)
+    }
+
+val updateRepo = (findProperty("updateRepo") as String?)
+    ?.takeIf { it.matches(Regex("""[\w.-]+/[\w.-]+""")) }
+    ?: "thanhhungtn1/ValorTube"
+
 android {
     namespace = "com.valortube.android"
     compileSdk = 36
@@ -22,8 +34,9 @@ android {
         applicationId = "com.valortube.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = appVersionCode
+        versionName = appVersion
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         vectorDrawables { useSupportLibrary = true }
     }
 

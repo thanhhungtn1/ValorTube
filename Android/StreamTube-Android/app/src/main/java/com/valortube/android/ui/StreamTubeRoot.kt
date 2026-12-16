@@ -154,6 +154,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
         }
         CompositionLocalProvider(LocalFormFactor provides formFactor, LocalAmbientColors provides artworkColors) {
+        com.valortube.android.ui.components.UpdateHost(container, hooks)
         if (formFactor == FormFactor.Tv) {
             com.valortube.android.ui.tv.TvApp(container, hooks, links, openPlayer, openDownloads)
             return@CompositionLocalProvider

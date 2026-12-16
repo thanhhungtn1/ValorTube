@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SwipeDown
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Title
@@ -131,6 +132,8 @@ private val RULES: List<Pair<List<String>, () -> ImageVector>> = listOf(
     listOf("proxy") to { Icons.Outlined.VpnLock },
     listOf("ipv4") to { Icons.Outlined.Lan },
     listOf("open downloads") to { Icons.Outlined.FolderOpen },
+    listOf("delete apk") to { Icons.Outlined.DeleteSweep },
+    listOf("update") to { Icons.Outlined.SystemUpdate },
     listOf("clear") to { Icons.Outlined.DeleteSweep },
     listOf("search history") to { Icons.Outlined.Search },
     listOf("watch history") to { Icons.Outlined.History },
@@ -142,7 +145,7 @@ private val RULES: List<Pair<List<String>, () -> ImageVector>> = listOf(
     listOf("privacy") to { Icons.Outlined.PrivacyTip },
     listOf("preview") to { Icons.Outlined.Preview },
     listOf("newpipe", "jetpack", "library", "libraries") to { Icons.Outlined.Code },
-    listOf("about", "stream tube", "version") to { Icons.Outlined.Info },
+    listOf("about", "valor tube", "stream tube", "version") to { Icons.Outlined.Info },
 )
 
 /** The icon for a settings row with this title. */

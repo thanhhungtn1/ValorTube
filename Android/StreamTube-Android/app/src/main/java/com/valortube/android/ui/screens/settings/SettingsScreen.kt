@@ -91,6 +91,7 @@ import com.valortube.android.BuildConfig
 import com.valortube.android.data.backup.FullBackup
 import com.valortube.android.data.backup.SubscriptionFormats
 import com.valortube.android.data.prefs.ACCENTS
+import com.valortube.android.data.update.UpdateState
 import com.valortube.android.data.prefs.AppSettings
 import com.valortube.android.data.prefs.K
 import com.valortube.android.data.prefs.SbCategory
@@ -435,6 +436,10 @@ private fun networkItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
 
 private fun aboutItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(
     PrefItem.Custom("Valor Tube", "version") { AboutHeader() },
+    PrefItem.Group("Updates"),
+    PrefItem.Custom("App updates", "check update") { UpdateStatusRow(e) },
+    PrefItem.Toggle("Check for updates at startup", "Prompts when a new Android APK is released", "Check manually from About", s.checkUpdates) { e.set(K.checkUpdates, it) },
+    PrefItem.Toggle("Delete APK after installation", "Removes downloaded update APKs to save storage space", "Downloaded APKs are kept", s.deleteApkAfterInstall) { e.set(K.deleteApkAfterInstall, it) },
     PrefItem.Group("Built with"),
     PrefItem.Action("NewPipe Extractor", "Reads YouTube without the official API (GPLv3)") { e.actions.openUrl("https://github.com/TeamNewPipe/NewPipeExtractor") },
     PrefItem.Action("SponsorBlock", "sponsor.ajay.app") { e.actions.openUrl("https://sponsor.ajay.app") },
@@ -462,6 +467,50 @@ private fun AboutHeader() {
         Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text("A private YouTube client. No ads, no account, no tracking.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UpdateStatusRow(e: SettingsEnv) {
+    val state by e.c.updater.state.collectAsState()
+    val subtitle = when (val st = state) {
+        UpdateState.Idle -> "Check GitHub Releases for a newer APK"
+        UpdateState.Checking -> "Checking…"
+        UpdateState.UpToDate -> "You have the latest version (${BuildConfig.VERSION_NAME})"
+        is UpdateState.Available -> "Version ${st.release.version} is available"
+        is UpdateState.Downloading -> "Downloading… ${(st.progress * 100).toInt()}%"
+        is UpdateState.ReadyToInstall -> "Version ${st.release.version} ready to install"
+        is UpdateState.Error -> st.message
+    }
+    val onClick: () -> Unit = when (state) {
+        UpdateState.Checking -> ({})
+        is UpdateState.Available,
+        is UpdateState.Downloading,
+        is UpdateState.ReadyToInstall -> ({ e.c.updater.openDialog() })
+        UpdateState.Idle,
+        UpdateState.UpToDate,
+        is UpdateState.Error -> ({ e.c.updater.checkForUpdate(manual = true) })
+    }
+    BaseRow(
+        title = "Updates",
+        summary = subtitle,
+        enabled = state !is UpdateState.Checking,
+        onClick = onClick,
+        leading = { PrefIcon(settingIcon("App updates")) },
+    ) {
+        when (state) {
+            UpdateState.Checking,
+            is UpdateState.Downloading -> {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+            is UpdateState.Available,
+            is UpdateState.ReadyToInstall -> {
+                Text("Update", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            else -> {
+                Text("Check", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
 
