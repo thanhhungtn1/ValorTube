@@ -259,7 +259,7 @@ the installer's SHA-256 before running it.
 
 ## Stream Tube for Android
 
-The `Android/StreamTube-Android/` directory contains the native Android app (version `1.2.0`, Android 8.0+ / API 26+), built with **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room**, and **NewPipeExtractor**. Download the signed **`StreamTube-Android-1.2.0.apk`** from the [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases) page.
+The `Android/StreamTube-Android/` directory contains the native Android app (version `1.2.0`, Android 8.0+ / API 26+), built with **Kotlin**, **Jetpack Compose (Material 3 + Material You)**, **Media3 (ExoPlayer)**, **Room**, and **NewPipeExtractor**. Google TV and car AI-box support is documented in [`Android/FORM_FACTORS.md`](Android/FORM_FACTORS.md). Before building the APK, run `Android/StreamTube-Android/build-rust.ps1` once to compile the shared Rust core (`crates/`) for Android and generate its UniFFI Kotlin bindings. Download the signed **`StreamTube-Android-1.2.0.apk`** from the [Releases](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases) page.
 
 <p align="center">
   <img src="docs/screenshots/android.png" alt="Stream Tube Android — Watch Player" width="260" />

@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
   push:
     branches: ["main"]
-    paths: ["Android/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "crates/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["Android/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "crates/**", ".github/workflows/android.yml"]
 
 jobs:
   android:
@@ -22,15 +22,37 @@ jobs:
 
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-36 build-tools;36.0.0
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.3.13750724
 
       - uses: gradle/actions/setup-gradle@v4
+
+      # Rust core (crates/): compile for the three ABIs and generate the
+      # UniFFI Kotlin bindings before Gradle sees jniLibs; both outputs
+      # are gitignored. Mirrors Android/StreamTube-Android/build-rust.ps1.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Rust core and Kotlin bindings
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o Android/StreamTube-Android/app/src/main/jniLibs --platform 26 \
+            build --manifest-path crates/Cargo.toml -p rusttube-android-ffi --release
+          cargo build --manifest-path crates/Cargo.toml -p rusttube-android-ffi
+          cargo run --manifest-path crates/Cargo.toml --bin uniffi-bindgen -- generate \
+            --library crates/target/debug/librusttube_android_ffi.so \
+            --language kotlin --out-dir Android/StreamTube-Android/app/src/main/java
+          cargo test --manifest-path crates/Cargo.toml -p rusttube-core
 
       - name: Run Android unit tests
         working-directory: Android/StreamTube-Android
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.streamtube.app.AppUpdaterTest" --tests "com.streamtube.app.LibraryDbTest" --tests "com.streamtube.app.LogicTest" --tests "com.streamtube.app.NewFeaturesTest" --tests "com.streamtube.app.ScreensTest" --tests "com.streamtube.app.AccountSyncTest" --tests "com.streamtube.app.LiveChatTest" --tests "com.streamtube.app.EndScreenTest" --no-daemon
+          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'

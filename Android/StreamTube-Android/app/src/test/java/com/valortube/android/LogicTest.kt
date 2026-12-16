@@ -1,0 +1,279 @@
+package com.valortube.android
+
+import android.app.Application
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import androidx.test.core.app.ApplicationProvider
+import com.valortube.android.data.ContentFilter
+import com.valortube.android.data.backup.SubscriptionFormats
+import com.valortube.android.data.db.Subscription
+import com.valortube.android.data.location.DeviceRegion
+import com.valortube.android.data.model.VideoItem
+import com.valortube.android.data.prefs.AppSettings
+import com.valortube.android.data.prefs.SbCategory
+import com.valortube.android.data.prefs.SegmentAction
+import com.valortube.android.data.prefs.decodeSbActions
+import com.valortube.android.data.prefs.encodeSbActions
+import com.valortube.android.ui.FormFactor
+import com.valortube.android.ui.components.parseTimestamp
+import com.valortube.android.player.QualityOption
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.snapshotFlow
+import com.valortube.android.ui.detectFormFactor
+import com.valortube.android.ui.screens.library.dayLabel
+import com.valortube.android.ui.screens.watch.SheetProgress
+import com.valortube.android.ui.tv.appendUniqueVideos
+import com.valortube.android.ui.tv.splitIntoShelves
+import com.valortube.android.ui.tv.tvQualityLabel
+import com.valortube.android.util.Format
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Pure logic: formats, filters, settings encoding and subscription file formats. */
+@RunWith(RobolectricTestRunner::class)
+class LogicTest {
+    private val id1 = "UCXuqSBlHAE6Xw-yeJA0Tunw"
+    private val id2 = "UC-lHJZR3Gqxm24_Vd_AJ5Yw"
+
+    @Test fun formatting() {
+        assertEquals("1.2M", Format.compact(1_234_567))
+        assertEquals("999", Format.compact(999))
+        assertEquals("3:05", Format.duration(185))
+        assertEquals("1:01:01", Format.duration(3661))
+        assertEquals("0:00", Format.position(0))
+        assertEquals("a • b", Format.meta("a", null, "", "b"))
+    }
+
+    @Test fun timestamps() {
+        assertEquals(65L, parseTimestamp("1:05"))
+        assertEquals(3723L, parseTimestamp("1:02:03"))
+    }
+
+    @Test fun automaticRegionFollowsDeviceLocation() {
+        // Explicit region always wins, wherever the device is.
+        assertEquals("US", DeviceRegion.resolveRegion("US", "VN", "DE"))
+        // Automatic: current device location, normalised.
+        assertEquals("VN", DeviceRegion.resolveRegion("", "vn", "DE"))
+        assertEquals("JP", DeviceRegion.resolveRegion("  ", " jp ", "DE"))
+        // No location fix: system locale, then US — never a blank or junk code.
+        assertEquals("DE", DeviceRegion.resolveRegion("", null, "de"))
+        assertEquals("DE", DeviceRegion.resolveRegion("", "UK", "DE"))
+        assertEquals("US", DeviceRegion.resolveRegion("", null, ""))
+        assertEquals("US", DeviceRegion.resolveRegion("", "vietnam", "xx"))
+    }
+
+    @Test fun countryCodesAreValidated() {
+        assertEquals("VN", DeviceRegion.validCountry("vn"))
+        assertEquals(null, DeviceRegion.validCountry("UK")) // ISO code is GB
+        assertEquals(null, DeviceRegion.validCountry("VNM"))
+        assertEquals(null, DeviceRegion.validCountry(null))
+        assertEquals(null, DeviceRegion.validCountry(""))
+    }
+
+    @Test fun sponsorBlockActionsRoundTrip() {
+        val m = SbCategory.entries.associate { it.key to SegmentAction.Ask }.toMutableMap()
+        m["sponsor"] = SegmentAction.Off
+        val back = decodeSbActions(encodeSbActions(m))
+        assertEquals(SegmentAction.Off, back["sponsor"])
+        assertEquals(SegmentAction.Ask, back["intro"])
+        // Missing or broken entries fall back to the defaults.
+        assertEquals(SbCategory.Sponsor.default, decodeSbActions("garbage")["sponsor"])
+    }
+
+    @Test fun contentFilter() {
+        val s = AppSettings(hideShorts = true, hideWatched = true, blockedKeywords = setOf("Reaction"))
+        val f = ContentFilter(s, setOf("https://www.youtube.com/channel/blocked"), setOf("watched"))
+        val ok = VideoItem("a", "Normal video", channelUrl = "x")
+        assertTrue(f.allowsVideo(ok))
+        assertFalse(f.allowsVideo(ok.copy(isShort = true)))
+        assertTrue(f.allowsVideo(ok.copy(isShort = true), allowShorts = true))
+        assertFalse(f.allowsVideo(ok.copy(id = "watched")))
+        assertFalse(f.allowsVideo(ok.copy(title = "My reaction to this")))
+        assertFalse(f.allowsVideo(ok.copy(channelUrl = "https://www.youtube.com/channel/blocked")))
+    }
+
+    @Test fun historyDayLabels() {
+        val today = LocalDate.of(2026, 3, 18)
+        fun ms(d: LocalDate) = d.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals("Today", dayLabel(ms(today), today))
+        assertEquals("Yesterday", dayLabel(ms(today.minusDays(1)), today))
+        assertEquals("Monday", dayLabel(ms(LocalDate.of(2026, 3, 16)), today))
+        assertEquals("Jan 2", dayLabel(ms(LocalDate.of(2026, 1, 2)), today))
+        assertEquals("Dec 31, 2025", dayLabel(ms(LocalDate.of(2025, 12, 31)), today))
+    }
+
+    private val subs = listOf(
+        Subscription(SubscriptionFormats.channelUrl(id1), id1, "Marques Brownlee", null),
+        Subscription(SubscriptionFormats.channelUrl(id2), id2, "Tom, \"Scott\" & Co", null),
+    )
+
+    @Test fun newPipeRoundTrip() {
+        val text = SubscriptionFormats.toNewPipe(subs)
+        assertEquals(SubscriptionFormats.Format.NewPipe, SubscriptionFormats.detect(text))
+        assertEquals(subs.map { it.channelId to it.name }, SubscriptionFormats.parse(text, SubscriptionFormats.Format.NewPipe).map { it.channelId to it.name })
+    }
+
+    @Test fun opmlRoundTrip() {
+        val text = SubscriptionFormats.toOpml(subs)
+        assertEquals(SubscriptionFormats.Format.Opml, SubscriptionFormats.detect(text))
+        assertEquals(subs.map { it.channelId to it.name }, SubscriptionFormats.parse(text, SubscriptionFormats.Format.Opml).map { it.channelId to it.name })
+    }
+
+    @Test fun takeoutRoundTrip() {
+        val text = SubscriptionFormats.toTakeoutCsv(subs)
+        assertEquals(SubscriptionFormats.Format.Takeout, SubscriptionFormats.detect(text))
+        assertEquals(subs.map { it.channelId to it.name }, SubscriptionFormats.parse(text, SubscriptionFormats.Format.Takeout).map { it.channelId to it.name })
+    }
+
+    @Test fun realTakeoutFile() {
+        // Exactly what Google Takeout writes, including the BOM and Windows line endings.
+        val text = "﻿Channel Id,Channel Url,Channel Title\r\n$id1,http://www.youtube.com/channel/$id1,Marques Brownlee\r\n\r\n"
+        val parsed = SubscriptionFormats.parse(text, SubscriptionFormats.detect(text)!!)
+        assertEquals(listOf(id1 to "Marques Brownlee"), parsed.map { it.channelId to it.name.trim() })
+    }
+
+    @Test fun freeTubeProfiles() {
+        val text = """{"name":"All Channels","bgColor":"#000","textColor":"#fff","subscriptions":[{"id":"$id1","name":"MKBHD","thumbnail":"https://yt3.ggpht.com/a.jpg"},{"id":"$id2","name":"Tom"}],"_id":"allChannels"}
+{"name":"Tech","subscriptions":[{"id":"$id1","name":"MKBHD"}],"_id":"x1"}
+"""
+        assertEquals(SubscriptionFormats.Format.FreeTube, SubscriptionFormats.detect(text))
+        val parsed = SubscriptionFormats.parse(text, SubscriptionFormats.Format.FreeTube)
+        assertEquals(listOf(id1, id2), parsed.map { it.channelId })
+        assertEquals("https://yt3.ggpht.com/a.jpg", parsed.first().avatar)
+    }
+
+    @Test fun newPipeIgnoresOtherServices() {
+        val text = """{"app_version":"0.27.0","app_version_int":1001,"subscriptions":[
+            {"service_id":0,"url":"https://www.youtube.com/channel/$id1","name":"A"},
+            {"service_id":1,"url":"https://soundcloud.com/someone","name":"B"}]}"""
+        assertEquals(listOf(id1), SubscriptionFormats.parse(text, SubscriptionFormats.detect(text)!!).map { it.channelId })
+    }
+
+    @Test fun formFactorDetection() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val pm = Shadows.shadowOf(ctx.packageManager)
+        val ui = Shadows.shadowOf(ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager)
+        val portraitPhone = Configuration().apply {
+            orientation = Configuration.ORIENTATION_PORTRAIT
+            screenWidthDp = 411
+        }
+        val landscapeWide = Configuration().apply {
+            orientation = Configuration.ORIENTATION_LANDSCAPE
+            screenWidthDp = 853
+        }
+
+        pm.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true)
+        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, false)
+        pm.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, false)
+        ui.currentModeType = Configuration.UI_MODE_TYPE_NORMAL
+
+        assertEquals(FormFactor.Phone, detectFormFactor(ctx, portraitPhone, "auto"))
+        assertEquals(FormFactor.CarBox, detectFormFactor(ctx, landscapeWide, "auto"))
+
+        // Explicit overrides always win.
+        assertEquals(FormFactor.Tv, detectFormFactor(ctx, portraitPhone, "tv"))
+        assertEquals(FormFactor.CarBox, detectFormFactor(ctx, portraitPhone, "car"))
+        assertEquals(FormFactor.Phone, detectFormFactor(ctx, landscapeWide, "phone"))
+
+        // Missing touchscreen (generic AOSP TV box without Leanback) routes to Tv.
+        pm.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, false)
+        assertEquals(FormFactor.Tv, detectFormFactor(ctx, landscapeWide, "auto"))
+
+        // Leanback or TV UI mode routes to Tv even with touchscreen reported.
+        pm.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true)
+        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
+        assertEquals(FormFactor.Tv, detectFormFactor(ctx, portraitPhone, "auto"))
+        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, false)
+        ui.currentModeType = Configuration.UI_MODE_TYPE_TELEVISION
+        assertEquals(FormFactor.Tv, detectFormFactor(ctx, portraitPhone, "auto"))
+
+        // Automotive feature or CAR UI mode routes to CarBox even in portrait.
+        ui.currentModeType = Configuration.UI_MODE_TYPE_CAR
+        assertEquals(FormFactor.CarBox, detectFormFactor(ctx, portraitPhone, "auto"))
+        ui.currentModeType = Configuration.UI_MODE_TYPE_NORMAL
+        pm.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true)
+        assertEquals(FormFactor.CarBox, detectFormFactor(ctx, portraitPhone, "auto"))
+    }
+
+    @Test fun tvQuickQualityLabels() {
+        val qualities = listOf(
+            QualityOption(2160, 60, "2160p60"),
+            QualityOption(1080, 30, "1080p"),
+            QualityOption(720, 30, "720p"),
+            QualityOption(480, 30, "480p"),
+        )
+        // Automatic: shows the rung actually playing, once known.
+        assertEquals("Auto (1080p)", tvQualityLabel(0, 1080, qualities))
+        assertEquals("Auto", tvQualityLabel(0, 0, qualities))
+        // Explicit rung: its label from the track list, else "<height>p".
+        assertEquals("2160p60", tvQualityLabel(2160, 1080, qualities))
+        assertEquals("720p", tvQualityLabel(720, 1080, qualities))
+        assertEquals("360p", tvQualityLabel(360, 1080, qualities))
+    }
+
+    @Test fun tvHomeShelfPaginationHelpers() {
+        val v1 = VideoItem("a1", "One")
+        val v2 = VideoItem("a2", "Two")
+        val v3 = VideoItem("a3", "Three")
+        val merged = appendUniqueVideos(listOf(v1, v2), listOf(v2, v3, v1))
+        assertEquals(listOf("a1", "a2", "a3"), merged.map { it.id })
+
+        val many = (1..20).map { VideoItem("id$it", "Video $it") }
+        val shelves = splitIntoShelves(many, "cat:Music", listOf("Top in Music", "Popular in Music"), chunkSize = 14)
+        assertEquals(2, shelves.size)
+        assertEquals("Top in Music", shelves[0].title)
+        assertEquals(14, shelves[0].videos.size)
+        assertEquals("Popular in Music", shelves[1].title)
+        assertEquals(6, shelves[1].videos.size)
+    }
+
+    @Test fun sheetProgressClampsOvershoot() = runBlocking {
+        val progress = SheetProgress(1f)
+        progress.snapTo(-0.5f)
+        assertEquals(0f, progress.value, 0f)
+        assertEquals(0f, progress.targetValue, 0f)
+        progress.snapTo(1.5f)
+        assertEquals(1f, progress.value, 0f)
+        assertEquals(1f, progress.targetValue, 0f)
+
+        val stepClock = object : MonotonicFrameClock {
+            private var timeNanos = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                timeNanos += 8_000_000L
+                return onFrame(timeNanos)
+            }
+        }
+
+        val observed = mutableListOf<Float>()
+        suspend fun runAndAssert(start: Float, target: Float, velocity: Float) {
+            progress.snapTo(start)
+            observed.clear()
+            val collector = launch {
+                snapshotFlow { progress.value }.collect { observed += it }
+            }
+            kotlinx.coroutines.withContext(stepClock) {
+                progress.animateTo(target, velocity)
+            }
+            collector.cancel()
+            assertEquals(target, progress.value, 0f)
+            assertEquals(target, progress.targetValue, 0f)
+            assertTrue("Expected all frames in 0..1, saw $observed", observed.all { it in 0f..1f })
+        }
+
+        runAndAssert(start = 0f, target = 1f, velocity = 0f)
+        runAndAssert(start = 0f, target = 1f, velocity = 15f)
+        runAndAssert(start = 1f, target = 0f, velocity = 0f)
+        runAndAssert(start = 1f, target = 0f, velocity = -15f)
+    }
+}

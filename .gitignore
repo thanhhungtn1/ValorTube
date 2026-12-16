@@ -21,3 +21,7 @@ Android/StreamTube-Android/.gradle/
 Android/StreamTube-Android/**/build/
 Android/StreamTube-Android/local.properties
 Android/StreamTube-Android/keystore/
+# Rust core Android build outputs (build-rust.ps1 regenerates them; CI builds them)
+/crates/target/
+Android/StreamTube-Android/app/src/main/jniLibs/
+Android/StreamTube-Android/app/src/main/java/uniffi/

@@ -23,20 +23,20 @@
 -dontwarn org.jsoup.**
 
 # kotlinx.serialization: keep generated serializers of the app's @Serializable classes.
--keepclassmembers class com.streamtube.app.** {
+-keepclassmembers class com.valortube.android.** {
     *** Companion;
 }
--keepclasseswithmembers class com.streamtube.app.** {
+-keepclasseswithmembers class com.valortube.android.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.streamtube.app.**$$serializer { *; }
+-keep,includedescriptorclasses class com.valortube.android.**$$serializer { *; }
 
 # Navigation routes are @Serializable objects/classes looked up by name.
--keep class com.streamtube.app.ui.*Route { *; }
--keep class com.streamtube.app.ui.*Route$* { *; }
+-keep class com.valortube.android.ui.*Route { *; }
+-keep class com.valortube.android.ui.*Route$* { *; }
 
 # WorkManager instantiates workers by class name.
--keep class com.streamtube.app.download.DownloadWorker { <init>(...); }
+-keep class com.valortube.android.download.DownloadWorker { <init>(...); }
 
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**

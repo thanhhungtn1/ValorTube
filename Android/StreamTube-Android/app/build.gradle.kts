@@ -15,11 +15,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.streamtube.app"
+    namespace = "com.valortube.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.streamtube.app"
+        applicationId = "com.valortube.android"
         minSdk = 26
         targetSdk = 36
         versionCode = 4
@@ -81,6 +81,9 @@ android {
         buildConfig = true
     }
     packaging {
+        // The Rust core .so files (built by build-rust.ps1 into jniLibs/) are
+        // loaded by UniFFI/JNA from the APK's lib/ directory.
+        jniLibs { useLegacyPackaging = false }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module")
         }
@@ -143,6 +146,12 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
     implementation(libs.newpipe.extractor)
+
+    // Rust core (crates/rusttube-core via UniFFI): stream resolution and
+    // SponsorBlock run in Rust; NewPipeExtractor stays as the fallback.
+    // Run .\build-rust.ps1 first to generate jniLibs + the uniffi bindings.
+    // The @aar form is required so libjnidispatch.so is packaged.
+    implementation("net.java.dev.jna:jna:5.15.0@aar")
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

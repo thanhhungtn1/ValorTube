@@ -1,0 +1,866 @@
+﻿//! Stream extraction (Android core slice): the visionOS/iOS HLS clients
+//! and the Android VR/Android adaptive-format clients from the desktop
+//! `src/api/streams.rs`, minus yt-dlp, the signed-in TV client and its
+//! JS-challenge solving. Settings come from [`crate::config`].
+use crate::http;
+use crate::json::*;
+use crate::types::*;
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+
+const WEB_VERSION: &str = "2.20251120.01.00";
+
+const VR_VERSION: &str = "1.65.10";
+const VR_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+
+/// Resolves playable streams for a video (cached for a few hours).
+pub fn get_streams(video_id: &str) -> Result<StreamInfo> {
+    if let Some(info) = cache_get(video_id) {
+        return Ok(info);
+    }
+    let lock = inflight_lock(video_id);
+    let _g = lock.lock();
+    if let Some(info) = cache_get(video_id) {
+        return Ok(info);
+    }
+    let info = resolve(video_id)?;
+    cache_put(video_id, &info);
+    Ok(info)
+}
+
+fn resolve(video_id: &str) -> Result<StreamInfo> {
+    let res = resolve_once(video_id);
+    match res {
+        Err(e) if bot_check(&format!("{e:#}")) => with_other_family(video_id, e),
+        other => other,
+    }
+}
+
+fn bot_check(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("not a bot")
+}
+
+/// The bot check is per address family: retry once on the other family
+/// (see `http::switch_family`), keeping it for the session when it works.
+fn with_other_family(video_id: &str, first: anyhow::Error) -> Result<StreamInfo> {
+    static SWITCHING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let before = http::family(&crate::config());
+    let _guard = SWITCHING.lock();
+    if http::family(&crate::config()) != before {
+        return resolve_once(video_id).map_err(|_| first);
+    }
+    if !http::switch_family() {
+        return Err(first);
+    }
+    match resolve_once(video_id) {
+        Ok(info) => Ok(info),
+        Err(_) => {
+            http::switch_family();
+            Err(first)
+        }
+    }
+}
+
+fn resolve_once(video_id: &str) -> Result<StreamInfo> {
+    // visionOS first: an HLS manifest needing neither PO token nor JS
+    // solving. A live response without a manifest falls through to iOS.
+    let mut last_err = match visionos(video_id) {
+        Ok(info) if !(info.is_live && info.hls_url.is_none()) => return Ok(info),
+        Ok(info) => {
+            if let Ok(i) = ios(video_id) {
+                if i.hls_url.is_some() {
+                    return Ok(i);
+                }
+            }
+            return Ok(info);
+        }
+        Err(e) => e,
+    };
+    if let Ok(info) = ios(video_id) {
+        return Ok(info);
+    }
+    match android_vr(video_id) {
+        Ok(info) if !(info.video.is_empty() && info.hls_url.is_none()) => return Ok(info),
+        Ok(_) => {}
+        Err(e) => last_err = anyhow!("{last_err}\n{e}"),
+    }
+    match android(video_id) {
+        Ok(info) => Ok(info),
+        Err(e) => Err(anyhow!("{last_err}\n{e}")),
+    }
+}
+
+type Cache = std::collections::HashMap<String, (StreamInfo, std::time::Instant)>;
+
+fn cache() -> &'static parking_lot::Mutex<Cache> {
+    static C: std::sync::OnceLock<parking_lot::Mutex<Cache>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+
+fn cache_get(id: &str) -> Option<StreamInfo> {
+    let c = cache().lock();
+    c.get(id).filter(|(_, t)| t.elapsed() < CACHE_TTL && !c.is_empty()).map(|(i, _)| i.clone())
+}
+
+fn cache_put(id: &str, info: &StreamInfo) {
+    if info.is_live {
+        return; // live manifests expire quickly
+    }
+    let mut c = cache().lock();
+    c.retain(|_, (_, t)| t.elapsed() < CACHE_TTL);
+    c.insert(id.to_string(), (info.clone(), std::time::Instant::now()));
+}
+
+/// Removes a cached entry (e.g. after its URLs failed to play).
+/// Forgets every resolved stream (after switching the playback client).
+pub fn clear_cache() {
+    cache().lock().clear();
+}
+
+pub fn invalidate(id: &str) {
+    cache().lock().remove(id);
+}
+
+fn inflight_lock(id: &str) -> std::sync::Arc<parking_lot::Mutex<()>> {
+    static L: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<parking_lot::Mutex<()>>>>> =
+        std::sync::OnceLock::new();
+    let mut m = L.get_or_init(Default::default).lock();
+    if m.len() > 200 {
+        m.retain(|_, v| std::sync::Arc::strong_count(v) > 1);
+    }
+    m.entry(id.to_string()).or_default().clone()
+}
+
+/// Anonymous visitor id. Player requests carrying one are far less likely to be
+/// answered with "Sign in to confirm you're not a bot". Cached for the session.
+pub fn visitor_data() -> Option<String> {
+    use parking_lot::Mutex;
+    static VD: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+    if let Some((v, t)) = VD.lock().clone() {
+        if t.elapsed() < std::time::Duration::from_secs(6 * 3600) {
+            return Some(v);
+        }
+    }
+    let body = json!({ "context": { "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "en", "gl": "US" } } });
+    let r = http::post_json("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", &body, &[]).ok()?;
+    let v = r.pointer("/responseContext/visitorData")?.as_str()?.to_string();
+    *VD.lock() = Some((v.clone(), std::time::Instant::now()));
+    Some(v)
+}
+
+const VISION_VERSION: &str = "1.02";
+const VISION_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+const IOS_VERSION: &str = "20.10.4";
+const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+
+/// An Apple Innertube client whose player response carries a usable HLS manifest.
+struct HlsClient {
+    label: &'static str,
+    source: &'static str,
+    id: &'static str,
+    version: &'static str,
+    ua: &'static str,
+    client: Value,
+    /// iOS leaves the HLS manifest out of responses tied to the app's visitor id
+    visitor: bool,
+}
+
+/// visionOS client: metadata, captions and storyboard from the player
+/// response, playback from its HLS manifest (variants up to 4K with separate
+/// audio renditions).
+fn visionos(video_id: &str) -> Result<StreamInfo> {
+    hls_client(video_id, HlsClient {
+        label: "visionOS",
+        source: "visionos",
+        id: "101",
+        version: VISION_VERSION,
+        ua: VISION_UA,
+        client: json!({
+            "clientName": "VISIONOS", "clientVersion": VISION_VERSION,
+            "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+            "osName": "visionOS", "osVersion": "26.5.23O471",
+        }),
+        visitor: true,
+    })
+}
+
+/// iOS client: the same HLS playback as visionOS, and it also plays videos
+/// made for kids, which visionOS and Android VR refuse.
+/// The iOS client's HLS master playlist for a video (used to download videos
+/// made for kids, which yt-dlp gets no formats for).
+pub fn ios_hls_manifest(video_id: &str) -> Result<String> {
+    ios(video_id)?.hls_url.ok_or_else(|| anyhow!("iOS: no HLS manifest"))
+}
+
+fn ios(video_id: &str) -> Result<StreamInfo> {
+    hls_client(video_id, HlsClient {
+        label: "iOS",
+        source: "ios",
+        id: "5",
+        version: IOS_VERSION,
+        ua: IOS_UA,
+        client: json!({
+            "clientName": "IOS", "clientVersion": IOS_VERSION,
+            "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+            "osName": "iPhone", "osVersion": "18.3.2.22D82",
+        }),
+        visitor: false,
+    })
+}
+
+/// The visitor id that last got the iOS client an HLS manifest. YouTube puts
+/// some visitors in a SABR-only experiment that leaves the manifest out, so a
+/// visitor that works is kept.
+static IOS_VISITOR: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
+
+fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
+    let s = crate::config();
+    let label = c.label;
+    let call = |vd: &str| -> Result<Value> {
+        let mut client = c.client.clone();
+        client["userAgent"] = json!(c.ua);
+        client["hl"] = json!(s.language);
+        client["gl"] = json!(s.region);
+        if !vd.is_empty() {
+            client["visitorData"] = json!(vd);
+        }
+        let body = json!({
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+            "context": { "client": client }
+        });
+        let mut headers = vec![
+            ("User-Agent", c.ua),
+            ("X-YouTube-Client-Name", c.id),
+            ("X-YouTube-Client-Version", c.version),
+            ("Origin", "https://www.youtube.com"),
+        ];
+        if !vd.is_empty() {
+            headers.push(("X-Goog-Visitor-Id", vd));
+        }
+        let r = http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers)?;
+        if let Some(err) = playability_error(&r, Some(label)) {
+            return Err(err);
+        }
+        Ok(r)
+    };
+    let has_hls = |r: &Value| r.pointer("/streamingData/hlsManifestUrl").is_some();
+    let r = if c.visitor {
+        call(&visitor_data().unwrap_or_default())?
+    } else {
+        // the kept visitor first, then fresh ones (each new request is a new visitor)
+        let mut last = None;
+        for attempt in 0..5 {
+            let kept = IOS_VISITOR.lock().clone();
+            let vd = if attempt % 2 == 0 { kept.clone() } else { String::new() };
+            let r = call(&vd)?;
+            if has_hls(&r) {
+                if vd.is_empty() {
+                    if let Some(v) = r.pointer("/responseContext/visitorData").and_then(Value::as_str) {
+                        *IOS_VISITOR.lock() = v.to_string();
+                    }
+                }
+                last = Some(r);
+                break;
+            }
+            if !kept.is_empty() && vd == kept && attempt >= 2 {
+                IOS_VISITOR.lock().clear();
+            }
+            last = Some(r);
+        }
+        last.ok_or_else(|| anyhow!("{label}: no response"))?
+    };
+    let mut info = parse_player(&r);
+    let hls = info.hls_url.clone().ok_or_else(|| anyhow!("{label}: no HLS manifest"))?;
+    // adaptive URLs from this client need a PO token; only the HLS path is usable
+    info.audio.clear();
+    info.muxed.clear();
+    let (video, audio, hls_orig_lang) = hls_variants(video_id, &hls, !info.is_live).unwrap_or_default();
+    info.video = video;
+    // audio renditions (dubbed tracks): only names, the proxy picks the playlist
+    info.audio = audio;
+    if info.original_language.is_none() {
+        info.original_language = hls_orig_lang;
+    }
+    info.hls_only = true;
+    info.source = c.source;
+    Ok(info)
+}
+
+/// The variants of an HLS master playlist, as formats for the quality menu,
+/// plus its audio renditions (one per language, `audio_language` = display name).
+fn hls_variants(_video_id: &str, master_url: &str, _vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
+    let text = http::get_text(master_url)?;
+    let attr = |l: &str, k: &str| -> Option<String> {
+        let rest = l.split(&format!("{k}=")).nth(1)?;
+        Some(if let Some(q) = rest.strip_prefix('"') { q.split('"').next()?.to_string() } else { rest.split(',').next()?.to_string() })
+    };
+    let mut out: Vec<StreamFormat> = Vec::new();
+    let mut audio: Vec<StreamFormat> = Vec::new();
+    let mut hls_orig_lang: Option<String> = None;
+    let mut lines = text.lines();
+    while let Some(l) = lines.next() {
+        if l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") {
+            let lang_code = attr(l, "LANGUAGE").and_then(|c| clean_lang(&c)).unwrap_or_default();
+            let media_name = hls_media_name(l);
+            let is_orig = l.contains("acont=original")
+                || l.contains("acont%3Doriginal")
+                || media_name.as_deref().map(is_original_audio_label).unwrap_or(false);
+            if is_orig && !lang_code.is_empty() && hls_orig_lang.is_none() {
+                hls_orig_lang = Some(lang_code.clone());
+            }
+            if let Some(name) = media_name {
+                if !audio.iter().any(|a| a.audio_language.as_deref() == Some(name.as_str())) {
+                    audio.push(StreamFormat {
+                        mime: "audio/hls".into(),
+                        is_audio: true,
+                        audio_default: is_orig,
+                        // the rendition's language code
+                        quality_label: lang_code,
+                        audio_language: Some(name),
+                        ..Default::default()
+                    });
+                }
+            }
+            continue;
+        }
+        if !l.starts_with("#EXT-X-STREAM-INF") {
+            continue;
+        }
+        let Some(url) = lines.next() else { break };
+        let (w, h) = attr(l, "RESOLUTION")
+            .and_then(|r| r.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+            .unwrap_or((0, 0));
+        let fps = attr(l, "FRAME-RATE").and_then(|f| f.parse::<f64>().ok()).unwrap_or(0.0) as u32;
+        let bitrate = attr(l, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
+        let class = quality_class(w, h);
+        let codecs = attr(l, "CODECS").unwrap_or_default();
+        // one entry per quality: keep SDR over HDR, then the higher-bitrate variant
+        if let Some(e) = out.iter_mut().find(|e| quality_class(e.width, e.height) == class && e.fps == fps) {
+            let key = |c: &str, b: u64| (!is_hdr_codecs(c), b);
+            if key(&codecs, bitrate) > key(&e.codecs, e.bitrate) {
+                e.bitrate = bitrate;
+                e.url = url.trim().to_string();
+                e.codecs = codecs;
+            }
+            continue;
+        }
+        out.push(StreamFormat {
+            itag: 0,
+            url: url.trim().to_string(),
+            mime: "application/vnd.apple.mpegurl".into(),
+            codecs,
+            bitrate,
+            width: w,
+            height: h,
+            fps,
+            quality_label: format!("{class}p{}", if fps > 30 { fps.to_string() } else { String::new() }),
+            ..Default::default()
+        });
+    }
+    let orig_lang = hls_orig_lang.or_else(|| {
+        audio
+            .iter()
+            .find(|a| a.audio_default && !a.quality_label.is_empty())
+            .or_else(|| {
+                if audio.len() == 1 {
+                    audio.first().filter(|a| !a.quality_label.is_empty())
+                } else {
+                    None
+                }
+            })
+            .map(|a| a.quality_label.clone())
+    });
+    if audio.len() < 2 {
+        audio.clear();
+    }
+    Ok((out, audio, orig_lang))
+}
+
+/// NAME="..." of an #EXT-X-MEDIA line.
+pub fn hls_media_name(l: &str) -> Option<String> {
+    let rest = l.split(",NAME=\"").nth(1).or_else(|| l.split(":NAME=\"").nth(1))?;
+    Some(rest.split('"').next()?.to_string())
+}
+
+/// Which HLS audio rendition to play: the user's pick, else the original
+/// (when forced) or the interface-language dub, else the original.
+pub fn hls_audio_choice(info: &StreamInfo, picked: Option<&str>) -> Option<String> {
+    if info.audio.is_empty() {
+        return None;
+    }
+    if let Some(p) = picked {
+        return Some(p.to_string());
+    }
+    let st = crate::config();
+    let original = info.audio.iter().find(|a| a.audio_default).and_then(|a| a.audio_language.clone());
+    if !st.original_audio {
+        let lang = st.language.to_lowercase();
+        if let Some(a) = info.audio.iter().find(|a| {
+            let code = a.quality_label.to_lowercase();
+            !lang.is_empty() && (code == lang || code.starts_with(&format!("{lang}-")))
+        }) {
+            return a.audio_language.clone();
+        }
+    }
+    original
+}
+
+fn android_vr(video_id: &str) -> Result<StreamInfo> {
+    let s = crate::config();
+    let vd = visitor_data().unwrap_or_default();
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "ANDROID_VR", "clientVersion": VR_VERSION,
+            "deviceMake": "Oculus", "deviceModel": "Quest 3",
+            "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
+            "hl": s.language, "gl": s.region, "visitorData": vd
+        }}
+    });
+    let r = http::post_json(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        &body,
+        &[("User-Agent", VR_UA), ("X-YouTube-Client-Name", "28"), ("X-YouTube-Client-Version", VR_VERSION), ("X-Goog-Visitor-Id", &vd)],
+    )?;
+    if let Some(err) = playability_error(&r, None) {
+        return Err(err);
+    }
+    let mut info = parse_player(&r);
+    info.source = "innertube";
+    Ok(info)
+}
+
+const ANDROID_VERSION: &str = "20.10.38";
+const ANDROID_UA: &str = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
+
+/// The YouTube Android app. Since late 2026 it is the one anonymous client still
+/// served videos made for kids (iOS and visionOS get no manifest), though only
+/// as a 360p file with sound.
+fn android(video_id: &str) -> Result<StreamInfo> {
+    let s = crate::config();
+    let vd = visitor_data().unwrap_or_default();
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "ANDROID", "clientVersion": ANDROID_VERSION,
+            "androidSdkVersion": 30, "osName": "Android", "osVersion": "11",
+            "hl": s.language, "gl": s.region, "visitorData": vd
+        }}
+    });
+    let r = http::post_json(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        &body,
+        &[("User-Agent", ANDROID_UA), ("X-YouTube-Client-Name", "3"), ("X-YouTube-Client-Version", ANDROID_VERSION), ("X-Goog-Visitor-Id", &vd)],
+    )?;
+    if let Some(err) = playability_error(&r, Some("Android")) {
+        return Err(err);
+    }
+    let mut info = parse_player(&r);
+    // its separate video and audio need a PO token; the muxed file doesn't
+    info.video.clear();
+    info.audio.clear();
+    info.source = "android";
+    if info.muxed.is_empty() && info.hls_url.is_none() {
+        return Err(anyhow!("Android: no playable formats"));
+    }
+    Ok(info)
+}
+
+fn playability_error(r: &Value, label: Option<&str>) -> Option<anyhow::Error> {
+    let status = r.pointer("/playabilityStatus/status").and_then(Value::as_str).unwrap_or("");
+    if status == "OK" {
+        return None;
+    }
+    let reason = r.pointer("/playabilityStatus/reason").and_then(Value::as_str).unwrap_or("");
+    let detail = match (status.is_empty(), reason.is_empty()) {
+        (_, true) => status.to_string(),
+        (true, false) => reason.to_string(),
+        (false, false) if reason.eq_ignore_ascii_case(status) => reason.to_string(),
+        (false, false) => format!("{reason} ({status})"),
+    };
+    Some(match label {
+        Some(l) => anyhow!("{l}: {detail}"),
+        None => anyhow!("{detail}"),
+    })
+}
+
+fn parse_format(f: &Value) -> Option<StreamFormat> {
+    let url = f.get("url")?.as_str()?.to_string();
+    let mime_full = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+    let (mime, codecs) = match mime_full.split_once(';') {
+        Some((m, c)) => (
+            m.trim().to_string(),
+            c.trim().trim_start_matches("codecs=").trim_matches('"').to_string(),
+        ),
+        None => (mime_full.to_string(), String::new()),
+    };
+    let is_audio = mime.starts_with("audio");
+    Some(StreamFormat {
+        itag: f.get("itag").and_then(Value::as_u64).unwrap_or(0) as u32,
+        url,
+        is_audio,
+        bitrate: f.get("bitrate").and_then(Value::as_u64).unwrap_or(0),
+        width: f.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
+        height: f.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+        fps: f.get("fps").and_then(Value::as_u64).unwrap_or(0) as u32,
+        quality_label: f.get("qualityLabel").and_then(Value::as_str).unwrap_or("").to_string(),
+        audio_language: f
+            .pointer("/audioTrack/displayName")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        audio_default: f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(true),
+        content_length: f.get("contentLength").and_then(Value::as_str).and_then(|c| c.parse().ok()),
+        is_muxed: false,
+        init_start: f.pointer("/initRange/start").and_then(Value::as_u64),
+        init_end: f.pointer("/initRange/end").and_then(Value::as_u64),
+        index_start: f.pointer("/indexRange/start").and_then(Value::as_u64),
+        index_end: f.pointer("/indexRange/end").and_then(Value::as_u64),
+        mime,
+        codecs,
+    })
+}
+
+/// Returns true if an audio track display name marks YouTube's original track
+/// across localized UI languages (English, Turkish, Russian, CJK, Arabic, etc.).
+pub fn is_original_audio_label(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("original")
+        || lower.contains("orijinal")
+        || lower.contains("(orig)")
+        || lower.contains("Ð¾Ñ€Ð¸Ð³Ð¸Ð½Ð°Ð»")
+        || lower.contains("åŽŸå£°")
+        || lower.contains("ã‚ªãƒªã‚¸ãƒŠãƒ«")
+        || lower.contains("ì›ë³¸")
+        || lower.contains("Ø§Ù„Ø£ØµÙ„ÙŠØ©")
+}
+
+/// Validates and normalizes an ISO language code, rejecting placeholders like `"und"` or `"zxx"`.
+fn clean_lang(code: &str) -> Option<String> {
+    let c = code.trim().trim_end_matches("-orig").trim();
+    if c.is_empty() {
+        return None;
+    }
+    let low = c.to_ascii_lowercase();
+    if matches!(low.as_str(), "und" | "zxx" | "mul" | "qaa" | "none" | "unknown") {
+        return None;
+    }
+    Some(c.to_string())
+}
+
+fn extract_xtag_lang(xtags: &str) -> Option<String> {
+    xtags
+        .split(':')
+        .find_map(|part| part.strip_prefix("lang="))
+        .and_then(clean_lang)
+}
+
+fn extract_innertube_original_lang(r: &Value) -> Option<String> {
+    if let Some(sd) = r.get("streamingData") {
+        let formats = sd
+            .get("adaptiveFormats")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .chain(sd.get("formats").and_then(Value::as_array).into_iter().flatten());
+
+        let mut default_lang: Option<String> = None;
+        for f in formats {
+            let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+            if !mime.starts_with("audio") {
+                continue;
+            }
+            let xtags = f.get("xtags").and_then(Value::as_str).unwrap_or("");
+            let track_id = f.pointer("/audioTrack/id").and_then(Value::as_str).unwrap_or("");
+            let display = f.pointer("/audioTrack/displayName").and_then(Value::as_str).unwrap_or("");
+            let is_default = f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(false);
+            let is_auto_dub = f.pointer("/audioTrack/isAutoDubbed").and_then(Value::as_bool).unwrap_or(false);
+
+            let lang = track_id
+                .split('.')
+                .next()
+                .and_then(clean_lang)
+                .or_else(|| extract_xtag_lang(xtags));
+
+            let Some(lang) = lang else { continue };
+
+            if xtags.contains("acont=original")
+                || is_original_audio_label(display)
+                || track_id.ends_with(".4")
+            {
+                return Some(lang);
+            }
+            if is_default && !is_auto_dub && default_lang.is_none() {
+                default_lang = Some(lang);
+            }
+        }
+        if default_lang.is_some() {
+            return default_lang;
+        }
+    }
+
+    if let Some(tracks) = r
+        .pointer("/captions/playerCaptionsTracklistRenderer/audioTracks")
+        .and_then(Value::as_array)
+    {
+        // Prefer canonical original audio track (suffix ".4") over localized defaultAudioTrackIndex
+        if let Some(lang) = tracks.iter().find_map(|tr| {
+            let id = tr.get("audioTrackId").and_then(Value::as_str)?;
+            id.ends_with(".4").then(|| id.split('.').next()).flatten().and_then(clean_lang)
+        }) {
+            return Some(lang);
+        }
+        if tracks.len() == 1 {
+            if let Some(lang) = tracks[0]
+                .get("audioTrackId")
+                .and_then(Value::as_str)
+                .and_then(|id| id.split('.').next())
+                .and_then(clean_lang)
+            {
+                return Some(lang);
+            }
+        }
+    }
+    None
+}
+
+fn parse_endscreen(r: &Value) -> Vec<EndScreenElement> {
+    let Some(elements) = r.pointer("/endscreen/endscreenRenderer/elements").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in elements {
+        let Some(el) = item.get("endscreenElementRenderer") else { continue };
+        let style = s(el, "/style").unwrap_or_default();
+        let left = el.get("left").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let top = el.get("top").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let width = el.get("width").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let aspect_ratio = el.get("aspectRatio").and_then(Value::as_f64).unwrap_or(16.0 / 9.0) as f32;
+        let start_ms = el.get("startMs").and_then(|v| v.as_str().and_then(|x| x.parse::<f64>().ok()).or_else(|| v.as_f64())).unwrap_or(0.0);
+        let end_ms = el.get("endMs").and_then(|v| v.as_str().and_then(|x| x.parse::<f64>().ok()).or_else(|| v.as_f64())).unwrap_or(0.0);
+        if width <= 0.0 || end_ms <= start_ms {
+            continue;
+        }
+        let title = el.get("title").map(text).unwrap_or_default();
+        let image = el
+            .pointer("/image/thumbnails")
+            .and_then(Value::as_array)
+            .and_then(|ts| ts.last())
+            .and_then(|t| s(t, "/url"));
+        let target = if let Some(vid) = s(el, "/endpoint/watchEndpoint/videoId") {
+            let pid = s(el, "/endpoint/watchEndpoint/playlistId");
+            if style == "PLAYLIST" {
+                pid.map(|id| EndScreenTarget::Playlist { id, video_id: Some(vid) })
+            } else {
+                Some(EndScreenTarget::Video { id: vid, playlist_id: pid })
+            }
+        } else if let Some(pid) = s(el, "/endpoint/watchPlaylistEndpoint/playlistId") {
+            Some(EndScreenTarget::Playlist { id: pid, video_id: None })
+        } else if let Some(cid) = s(el, "/endpoint/browseEndpoint/browseId") {
+            if cid.starts_with("VL") {
+                Some(EndScreenTarget::Playlist { id: cid.trim_start_matches("VL").to_string(), video_id: None })
+            } else {
+                Some(EndScreenTarget::Channel { id: cid })
+            }
+        } else {
+            None
+        };
+        if target.is_none() {
+            continue;
+        }
+        out.push(EndScreenElement {
+            style,
+            title,
+            image,
+            left,
+            top,
+            width,
+            aspect_ratio: aspect_ratio.max(0.25),
+            start_secs: start_ms / 1000.0,
+            end_secs: end_ms / 1000.0,
+            target,
+        });
+    }
+    out
+}
+
+/// Fetches end-screen cards from the web player endpoint when the stream client
+/// didn't include them (#334).
+pub fn fetch_endscreen(video_id: &str) -> Vec<EndScreenElement> {
+    let s = crate::config();
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "WEB",
+            "clientVersion": "2.20260101.00.00",
+            "hl": s.language,
+            "gl": s.region,
+        }},
+    });
+    let headers = [
+        ("User-Agent", crate::http::BROWSER_UA),
+        ("X-YouTube-Client-Name", "1"),
+        ("X-YouTube-Client-Version", "2.20260101.00.00"),
+        ("Origin", "https://www.youtube.com"),
+    ];
+    http::post_json("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", &body, &headers)
+        .map(|r| parse_endscreen(&r))
+        .unwrap_or_default()
+}
+
+fn parse_player(r: &Value) -> StreamInfo {
+    let vd = r.get("videoDetails").cloned().unwrap_or(Value::Null);
+    let sd = r.get("streamingData").cloned().unwrap_or(Value::Null);
+    let mut info = StreamInfo {
+        id: s(&vd, "/videoId").unwrap_or_default(),
+        title: s(&vd, "/title").unwrap_or_default(),
+        author: s(&vd, "/author").unwrap_or_default(),
+        channel_id: s(&vd, "/channelId").unwrap_or_default(),
+        length_secs: s(&vd, "/lengthSeconds").and_then(|x| x.parse().ok()).unwrap_or(0),
+        view_count: s(&vd, "/viewCount").and_then(|x| x.parse().ok()),
+        description: s(&vd, "/shortDescription").unwrap_or_default(),
+        is_live: vd.get("isLive").and_then(Value::as_bool).unwrap_or(false),
+        hls_url: s(&sd, "/hlsManifestUrl"),
+        loudness_db: r.pointer("/playerConfig/audioConfig/loudnessDb").and_then(Value::as_f64),
+        endscreen: parse_endscreen(r),
+        ..Default::default()
+    };
+    for f in sd.get("adaptiveFormats").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(sf) = parse_format(f) {
+            if sf.is_audio {
+                info.audio.push(sf);
+            } else {
+                info.video.push(sf);
+            }
+        }
+    }
+    for f in sd.get("formats").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(mut sf) = parse_format(f) {
+            sf.is_muxed = true;
+            info.muxed.push(sf);
+        }
+    }
+    for t in r
+        .pointer("/captions/playerCaptionsTracklistRenderer/captionTracks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let url = s(t, "/baseUrl").unwrap_or_default();
+        if url.is_empty() {
+            continue;
+        }
+        info.captions.push(CaptionTrack {
+            lang: s(t, "/languageCode").unwrap_or_default(),
+            name: t.get("name").map(text).unwrap_or_default(),
+            json3_url: Some(format!("{}&fmt=json3", url.replace("&fmt=srv3", ""))),
+            url: format!("{}&fmt=vtt", url.replace("&fmt=srv3", "")),
+            auto: t.get("kind").and_then(Value::as_str) == Some("asr"),
+        });
+    }
+    info.original_language = extract_innertube_original_lang(r);
+    let def_audio_idx = r
+        .pointer("/captions/playerCaptionsTracklistRenderer/defaultAudioTrackIndex")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    info.default_caption_index = r
+        .pointer("/captions/playerCaptionsTracklistRenderer/audioTracks")
+        .and_then(Value::as_array)
+        .and_then(|tracks| {
+            let orig_track = tracks
+                .iter()
+                .find(|tr| tr.get("audioTrackId").and_then(Value::as_str).map(|id| id.ends_with(".4")).unwrap_or(false))
+                .or_else(|| {
+                    info.original_language.as_deref().and_then(|orig| {
+                        tracks.iter().find(|tr| {
+                            tr.get("audioTrackId")
+                                .and_then(Value::as_str)
+                                .and_then(|id| id.split('.').next())
+                                .map(|l| l.eq_ignore_ascii_case(orig))
+                                .unwrap_or(false)
+                        })
+                    })
+                })
+                .or_else(|| tracks.get(def_audio_idx));
+            orig_track
+                .and_then(|tr| tr.get("defaultCaptionTrackIndex"))
+                .and_then(Value::as_u64)
+                .map(|i| i as usize)
+                .filter(|&i| i < info.captions.len())
+        });
+    if let Some(spec) = r
+        .pointer("/storyboards/playerStoryboardSpecRenderer/spec")
+        .and_then(Value::as_str)
+    {
+        info.storyboard = parse_storyboard(spec);
+    }
+    sort_formats(&mut info);
+    info
+}
+
+/// spec: "base|w#h#count#cols#rows#interval#name#sigh|..."
+pub fn parse_storyboard(spec: &str) -> Option<Storyboard> {
+    let mut parts = spec.split('|');
+    let base = parts.next()?;
+    let levels: Vec<&str> = parts.collect();
+    // pick the highest-resolution level (last)
+    let (li, lvl) = levels.iter().enumerate().last()?;
+    let f: Vec<&str> = lvl.split('#').collect();
+    if f.len() < 8 {
+        return None;
+    }
+    let url = base
+        .replace("$L", &li.to_string())
+        .replace("$N", f[6])
+        + &format!("&sigh={}", f[7]);
+    Some(Storyboard {
+        url_template: url,
+        width: f[0].parse().ok()?,
+        height: f[1].parse().ok()?,
+        count: f[2].parse().ok()?,
+        cols: f[3].parse().ok()?,
+        rows: f[4].parse().ok()?,
+        interval_ms: f[5].parse().ok()?,
+    })
+}
+
+fn sort_formats(info: &mut StreamInfo) {
+    info.video.sort_by(|a, b| (b.height, b.fps, b.bitrate).cmp(&(a.height, a.fps, a.bitrate)));
+    info.audio.sort_by(|a, b| b.bitrate.cmp(&a.bitrate));
+}
+
+pub fn quality_class(width: u32, height: u32) -> u32 {
+    const LADDER: [u32; 9] = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
+    let (short, long) = (width.min(height), width.max(height));
+    let eq = if width == 0 { height } else { short.max(long * 9 / 16) };
+    LADDER.iter().copied().min_by_key(|l| (*l as i64 - eq as i64).abs()).unwrap_or(eq)
+}
+
+pub fn fmt_class(f: &StreamFormat) -> u32 {
+    quality_class(f.width, f.height)
+}
+
+pub fn is_avc(codecs: &str) -> bool {
+    codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| c.starts_with("avc1") || c.starts_with("avc3") || c == "h264")
+}
+
+/// Whether a codecs string (one codec or an HLS `CODECS` list) is HDR video:
+/// VP9 profile 2 or 10-bit AV1. These look washed out here because the software
+/// render path converts them to RGB without tone mapping, so SDR is preferred.
+pub fn is_hdr_codecs(codecs: &str) -> bool {
+    codecs.to_lowercase().split(',').map(str::trim).any(|c| {
+        c.starts_with("vp9.2") || c.starts_with("vp09.02") || (c.starts_with("av01") && c.split('.').nth(3) == Some("10"))
+    })
+}
+
+
