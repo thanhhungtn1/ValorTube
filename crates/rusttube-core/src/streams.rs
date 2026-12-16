@@ -76,8 +76,15 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
         }
         Err(e) => e,
     };
-    if let Ok(info) = ios(video_id) {
-        return Ok(info);
+    // iOS Kids next: serves an HLS manifest for Made for Kids videos, which
+    // visionOS and Android VR refuse and the regular iOS client omits HLS for.
+    match ios_kids(video_id) {
+        Ok(info) => return Ok(info),
+        Err(e) => last_err = anyhow!("{last_err}\n{e}"),
+    }
+    match ios(video_id) {
+        Ok(info) => return Ok(info),
+        Err(e) => last_err = anyhow!("{last_err}\n{e}"),
     }
     match android_vr(video_id) {
         Ok(info) if !(info.video.is_empty() && info.hls_url.is_none()) => return Ok(info),
@@ -85,6 +92,10 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
         Err(e) => last_err = anyhow!("{last_err}\n{e}"),
     }
     match android(video_id) {
+        Ok(info) => return Ok(info),
+        Err(e) => last_err = anyhow!("{last_err}\n{e}"),
+    }
+    match android_kids(video_id) {
         Ok(info) => Ok(info),
         Err(e) => Err(anyhow!("{last_err}\n{e}")),
     }
@@ -156,6 +167,9 @@ const VISION_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWeb
 const IOS_VERSION: &str = "20.10.4";
 const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
+const IOS_KIDS_VERSION: &str = "10.12.0";
+const IOS_KIDS_UA: &str = "com.google.ios.youtubekids/10.12.0 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+
 /// An Apple Innertube client whose player response carries a usable HLS manifest.
 struct HlsClient {
     label: &'static str,
@@ -208,6 +222,24 @@ fn ios(video_id: &str) -> Result<StreamInfo> {
             "osName": "iPhone", "osVersion": "18.3.2.22D82",
         }),
         visitor: false,
+    })
+}
+
+/// YouTube Kids iOS client: serves an HLS manifest for Made for Kids videos
+/// (including ones where regular `ANDROID` no longer includes muxed formats).
+fn ios_kids(video_id: &str) -> Result<StreamInfo> {
+    hls_client(video_id, HlsClient {
+        label: "iOS Kids",
+        source: "ios_kids",
+        id: "18",
+        version: IOS_KIDS_VERSION,
+        ua: IOS_KIDS_UA,
+        client: json!({
+            "clientName": "IOS_KIDS", "clientVersion": IOS_KIDS_VERSION,
+            "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+            "osName": "iPhone", "osVersion": "18.3.2.22D82",
+        }),
+        visitor: true,
     })
 }
 
@@ -465,10 +497,19 @@ fn android_vr(video_id: &str) -> Result<StreamInfo> {
 const ANDROID_VERSION: &str = "20.10.38";
 const ANDROID_UA: &str = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
 
-/// The YouTube Android app. Since late 2026 it is the one anonymous client still
-/// served videos made for kids (iOS and visionOS get no manifest), though only
-/// as a 360p file with sound.
-fn android(video_id: &str) -> Result<StreamInfo> {
+const ANDROID_KIDS_VERSION: &str = "10.12.0";
+const ANDROID_KIDS_UA: &str = "com.google.android.apps.youtube.kids/10.12.0 (Linux; U; Android 11) gzip";
+
+struct AndroidMuxedClient {
+    label: &'static str,
+    source: &'static str,
+    id: &'static str,
+    client_name: &'static str,
+    version: &'static str,
+    ua: &'static str,
+}
+
+fn android_muxed_client(video_id: &str, c: AndroidMuxedClient) -> Result<StreamInfo> {
     let s = crate::config();
     let vd = visitor_data().unwrap_or_default();
     let body = json!({
@@ -476,7 +517,7 @@ fn android(video_id: &str) -> Result<StreamInfo> {
         "contentCheckOk": true,
         "racyCheckOk": true,
         "context": { "client": {
-            "clientName": "ANDROID", "clientVersion": ANDROID_VERSION,
+            "clientName": c.client_name, "clientVersion": c.version,
             "androidSdkVersion": 30, "osName": "Android", "osVersion": "11",
             "hl": s.language, "gl": s.region, "visitorData": vd
         }}
@@ -484,20 +525,46 @@ fn android(video_id: &str) -> Result<StreamInfo> {
     let r = http::post_json(
         "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
         &body,
-        &[("User-Agent", ANDROID_UA), ("X-YouTube-Client-Name", "3"), ("X-YouTube-Client-Version", ANDROID_VERSION), ("X-Goog-Visitor-Id", &vd)],
+        &[("User-Agent", c.ua), ("X-YouTube-Client-Name", c.id), ("X-YouTube-Client-Version", c.version), ("X-Goog-Visitor-Id", &vd)],
     )?;
-    if let Some(err) = playability_error(&r, Some("Android")) {
+    if let Some(err) = playability_error(&r, Some(c.label)) {
         return Err(err);
     }
     let mut info = parse_player(&r);
     // its separate video and audio need a PO token; the muxed file doesn't
     info.video.clear();
     info.audio.clear();
-    info.source = "android";
+    info.source = c.source;
     if info.muxed.is_empty() && info.hls_url.is_none() {
-        return Err(anyhow!("Android: no playable formats"));
+        return Err(anyhow!("{}: no playable formats", c.label));
     }
     Ok(info)
+}
+
+/// The YouTube Android app. Since late 2026 it is the one anonymous client still
+/// served videos made for kids (iOS and visionOS get no manifest), though only
+/// as a 360p file with sound.
+fn android(video_id: &str) -> Result<StreamInfo> {
+    android_muxed_client(video_id, AndroidMuxedClient {
+        label: "Android",
+        source: "android",
+        id: "3",
+        client_name: "ANDROID",
+        version: ANDROID_VERSION,
+        ua: ANDROID_UA,
+    })
+}
+
+/// YouTube Kids Android app: serves a 360p muxed file when `IOS_KIDS` has no HLS manifest.
+fn android_kids(video_id: &str) -> Result<StreamInfo> {
+    android_muxed_client(video_id, AndroidMuxedClient {
+        label: "Android Kids",
+        source: "android_kids",
+        id: "19",
+        client_name: "ANDROID_KIDS",
+        version: ANDROID_KIDS_VERSION,
+        ua: ANDROID_KIDS_UA,
+    })
 }
 
 fn playability_error(r: &Value, label: Option<&str>) -> Option<anyhow::Error> {
@@ -886,6 +953,32 @@ pub fn is_hdr_codecs(codecs: &str) -> bool {
     codecs.to_lowercase().split(',').map(str::trim).any(|c| {
         c.starts_with("vp9.2") || c.starts_with("vp09.02") || (c.starts_with("av01") && c.split('.').nth(3) == Some("10"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hls_media_name_extracts_quoted_name() {
+        let line = r#"#EXT-X-MEDIA:URI="https://example.com/a.m3u8",TYPE=AUDIO,GROUP-ID="234",LANGUAGE="vi",NAME="Tiếng Việt - original",DEFAULT=NO"#;
+        assert_eq!(hls_media_name(line).as_deref(), Some("Tiếng Việt - original"));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_made_for_kids() {
+        crate::set_locale("en".into(), "VN".into());
+        for vid in ["-l-HZXD59vI", "e_04ZrNroTo"] {
+            invalidate(vid);
+            let info = resolve(vid).expect("made for kids video resolves");
+            println!("{} -> source={} hls_only={} variants={} hls={}", vid, info.source, info.hls_only, info.video.len(), info.hls_url.is_some());
+            assert!(info.hls_only && info.hls_url.is_some() && !info.video.is_empty(), "{vid}: unexpected stream info");
+        }
+        invalidate("dQw4w9WgXcQ");
+        let regular = resolve("dQw4w9WgXcQ").expect("regular video resolves");
+        assert_eq!(regular.source, "visionos");
+    }
 }
 
 

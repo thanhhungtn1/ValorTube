@@ -388,4 +388,86 @@ class LogicTest {
         assertEquals(1f, sheet.progress.value, 0f)
         assertEquals(1f, sheet.progress.targetValue, 0f)
     }
+
+    @Test fun coreFallbackDecisionSkipsAgeAndPrivateErrors() {
+        assertTrue(
+            com.valortube.android.data.shouldFallbackToCore(
+                org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException("This video is not available"),
+            ),
+        )
+        assertFalse(
+            com.valortube.android.data.shouldFallbackToCore(
+                org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException("age-restricted"),
+            ),
+        )
+        assertFalse(
+            com.valortube.android.data.shouldFallbackToCore(
+                org.schabi.newpipe.extractor.exceptions.PrivateContentException("private"),
+            ),
+        )
+        assertFalse(
+            com.valortube.android.data.shouldFallbackToCore(
+                kotlinx.coroutines.CancellationException("cancelled"),
+            ),
+        )
+    }
+
+    @Test fun coreDetailsMappingProducesPlayableHlsVideoDetailsAndStoryboard() {
+        val core = uniffi.rusttube_android_ffi.FfiStreamInfo(
+            id = "-l-HZXD59vI",
+            title = "Doraemon",
+            author = "POPS Kids",
+            channelId = "UC1234567890123456789012",
+            lengthSecs = 1469uL,
+            viewCount = 12345uL,
+            description = "Episode 688",
+            isLive = false,
+            hlsUrl = "https://manifest.googlevideo.com/api/manifest/hls_variant/example.m3u8",
+            hlsOnly = true,
+            source = "ios_kids",
+            loudnessDb = -18.5,
+            originalLanguage = "vi",
+            defaultCaptionIndex = null,
+            formats = emptyList(),
+            captions = listOf(
+                uniffi.rusttube_android_ffi.FfiCaption(
+                    lang = "vi",
+                    name = "Vietnamese",
+                    url = "https://www.youtube.com/api/timedtext?lang=vi&fmt=vtt",
+                    json3Url = null,
+                    auto = false,
+                ),
+            ),
+            storyboard = uniffi.rusttube_android_ffi.FfiStoryboard(
+                urlTemplate = "https://i.ytimg.com/sb/-l-HZXD59vI/storyboard3_L2/\$M.jpg?sigh=abc",
+                width = 160u,
+                height = 90u,
+                count = 51u,
+                cols = 5u,
+                rows = 5u,
+                intervalMs = 10000u,
+            ),
+        )
+        val details = com.valortube.android.data.mapCoreDetails("-l-HZXD59vI", core)
+        assertEquals("Doraemon", details.title)
+        assertEquals("https://www.youtube.com/channel/UC1234567890123456789012", details.channelUrl)
+        assertEquals(1469L, details.durationSec)
+        assertEquals("https://manifest.googlevideo.com/api/manifest/hls_variant/example.m3u8", details.hlsUrl)
+        assertTrue(details.videoStreams.isEmpty())
+        assertTrue(details.audioStreams.isEmpty())
+        assertTrue(details.muxedStreams.isEmpty())
+        assertEquals(1, details.captions.size)
+        assertEquals("vi", details.captions[0].language)
+        assertEquals(1, details.storyboards.size)
+        assertEquals(
+            listOf(
+                "https://i.ytimg.com/sb/-l-HZXD59vI/storyboard3_L2/0.jpg?sigh=abc",
+                "https://i.ytimg.com/sb/-l-HZXD59vI/storyboard3_L2/1.jpg?sigh=abc",
+                "https://i.ytimg.com/sb/-l-HZXD59vI/storyboard3_L2/2.jpg?sigh=abc",
+            ),
+            details.storyboards[0].urls,
+        )
+        val source = com.valortube.android.player.MediaSources.build(details, audioOnly = false)
+        assertTrue(source is androidx.media3.exoplayer.hls.HlsMediaSource)
+    }
 }

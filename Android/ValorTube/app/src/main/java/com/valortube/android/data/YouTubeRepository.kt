@@ -1,5 +1,7 @@
 package com.valortube.android.data
 
+import com.valortube.android.data.core.RustCore
+import com.valortube.android.data.innertube.YouTubeWeb
 import com.valortube.android.data.model.CaptionTrack
 import com.valortube.android.data.model.ChannelDetails
 import com.valortube.android.data.model.ChannelItem
@@ -45,7 +47,12 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory
+import uniffi.rusttube_android_ffi.FfiStoryboard
+import uniffi.rusttube_android_ffi.FfiStreamFormat
+import uniffi.rusttube_android_ffi.FfiStreamInfo
 import java.util.concurrent.ConcurrentHashMap
 
 /** Search filters offered in the search screen. */
@@ -143,13 +150,26 @@ class YouTubeRepository {
 
     suspend fun video(id: String, forceRefresh: Boolean = false): VideoDetails {
         if (!forceRefresh) cachedDetails(id)?.let { return it }
-        return io {
-            val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
-            mapDetails(id, info).also { d ->
-                synchronized(detailsCache) { detailsCache[id] = System.currentTimeMillis() to d }
-                d.channelAvatar?.let { channelAvatarCache[d.channelUrl] = it }
+        val details = try {
+            io {
+                val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
+                mapDetails(id, info)
             }
+        } catch (e: Exception) {
+            if (!shouldFallbackToCore(e)) throw e
+            val core = RustCore.resolveStreams(id, forceRefresh = forceRefresh) ?: throw e
+            val channelUrl = if (core.channelId.isNotBlank()) "https://www.youtube.com/channel/${core.channelId}" else ""
+            val avatar = if (channelUrl.isNotBlank()) {
+                knownAvatar(channelUrl) ?: runCatching { YouTubeWeb.channelAvatar(channelUrl) }.getOrNull()
+            } else {
+                null
+            }
+            val related = runCatching { YouTubeWeb.related(id) }.getOrDefault(emptyList())
+            mapCoreDetails(id, core, avatar, related)
         }
+        synchronized(detailsCache) { detailsCache[id] = System.currentTimeMillis() to details }
+        details.channelAvatar?.let { if (details.channelUrl.isNotBlank()) channelAvatarCache[details.channelUrl] = it }
+        return details
     }
 
     suspend fun comments(videoId: String): PagedResult<Comment> = io {
@@ -447,4 +467,105 @@ sealed interface ResolvedLink {
     data class Video(val id: String, val startSec: Long) : ResolvedLink
     data class Channel(val url: String) : ResolvedLink
     data class Playlist(val url: String) : ResolvedLink
+}
+
+internal fun shouldFallbackToCore(e: Throwable): Boolean = when (e) {
+    is kotlinx.coroutines.CancellationException,
+    is AgeRestrictedContentException,
+    is PrivateContentException -> false
+    else -> true
+}
+
+internal fun expandCoreStoryboard(sb: FfiStoryboard): StoryboardSet? {
+    val cols = sb.cols.toInt()
+    val rows = sb.rows.toInt()
+    val width = sb.width.toInt()
+    val height = sb.height.toInt()
+    val count = sb.count.toInt()
+    if (cols <= 0 || rows <= 0 || width <= 0 || height <= 0 || count <= 0 || sb.urlTemplate.isBlank()) return null
+    val perPage = (cols * rows).coerceAtLeast(1)
+    val pages = ((count + perPage - 1) / perPage).coerceAtLeast(1)
+    val urls = (0 until pages).map { sb.urlTemplate.replace("\$M", it.toString()) }
+    return StoryboardSet(
+        urls = urls,
+        frameWidth = width,
+        frameHeight = height,
+        totalCount = count,
+        durationPerFrameMs = sb.intervalMs.toInt(),
+        framesPerPageX = cols,
+        framesPerPageY = rows,
+    )
+}
+
+internal fun toMediaStream(f: FfiStreamFormat): MediaStream = MediaStream(
+    url = f.url,
+    itag = f.itag.toInt(),
+    mimeType = f.mimeType,
+    codec = f.codecs,
+    bitrate = f.bitrate.toInt(),
+    width = f.width.toInt(),
+    height = f.height.toInt(),
+    fps = f.fps.toInt(),
+    qualityLabel = f.qualityLabel,
+    contentLength = f.contentLength?.toLong() ?: -1L,
+    initStart = f.initStart?.toInt() ?: -1,
+    initEnd = f.initEnd?.toInt() ?: -1,
+    indexStart = f.indexStart?.toInt() ?: -1,
+    indexEnd = f.indexEnd?.toInt() ?: -1,
+    audioTrackId = f.audioLanguage,
+    isOriginalAudio = f.audioDefault,
+    language = f.audioLanguage,
+)
+
+internal fun mapCoreDetails(
+    id: String,
+    core: FfiStreamInfo,
+    channelAvatar: String? = null,
+    related: List<ContentItem> = emptyList(),
+): VideoDetails {
+    val channelUrl = if (core.channelId.isNotBlank()) "https://www.youtube.com/channel/${core.channelId}" else ""
+    val hlsUrl = core.hlsUrl?.takeIf { it.isNotBlank() }
+    val videoStreams = if (core.hlsOnly) emptyList() else core.formats.filter { !it.isAudio && !it.isMuxed }.map(::toMediaStream)
+    val audioStreams = if (core.hlsOnly) emptyList() else core.formats.filter { it.isAudio }.map(::toMediaStream)
+    val muxedStreams = if (core.hlsOnly) emptyList() else core.formats.filter { it.isMuxed }.map(::toMediaStream)
+    return VideoDetails(
+        id = id,
+        title = core.title.ifBlank { id },
+        description = core.description,
+        descriptionIsHtml = false,
+        channelName = core.author,
+        channelUrl = channelUrl,
+        channelAvatar = channelAvatar,
+        channelSubscribers = -1L,
+        channelVerified = false,
+        viewCount = core.viewCount?.toLong() ?: -1L,
+        likeCount = -1L,
+        uploadedText = null,
+        uploadedAt = null,
+        durationSec = core.lengthSecs.toLong(),
+        thumbnail = VideoItem.thumbnailFor(id),
+        isLive = core.isLive,
+        isShort = false,
+        hlsUrl = hlsUrl,
+        dashUrl = null,
+        videoStreams = videoStreams,
+        audioStreams = audioStreams,
+        muxedStreams = muxedStreams,
+        chapters = emptyList(),
+        captions = core.captions.map {
+            CaptionTrack(
+                url = it.url,
+                language = it.lang.ifBlank { "und" },
+                label = it.name.ifBlank { it.lang.ifBlank { "Unknown" } },
+                autoGenerated = it.auto,
+                mimeType = "text/vtt",
+            )
+        }.distinctBy { it.language + it.autoGenerated },
+        storyboards = listOfNotNull(core.storyboard?.let(::expandCoreStoryboard)),
+        related = related,
+        tags = emptyList(),
+        category = null,
+        license = null,
+        ageLimit = 0,
+    )
 }

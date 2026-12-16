@@ -411,6 +411,7 @@ class PlayerManager(
         val cur = _state.value.current ?: return
         val pos = player.currentPosition.takeIf { it > 0 }
         scope.launch {
+            RustCore.invalidateStream(cur.id)
             runCatching { yt.video(cur.id, forceRefresh = true) }
             load(cur, pos)
         }
@@ -424,9 +425,11 @@ class PlayerManager(
             val pos = player.currentPosition
             scope.launch {
                 try {
+                    RustCore.invalidateStream(d.id)
                     val fresh = yt.video(d.id, forceRefresh = true)
+                    val core = RustCore.resolveStreams(fresh.id)
                     _state.update { it.copy(details = fresh) }
-                    prepare(fresh, pos)
+                    prepare(fresh, pos, core)
                 } catch (e: Exception) {
                     _state.update { it.copy(error = friendlyError(e)) }
                 }

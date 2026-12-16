@@ -279,6 +279,11 @@ pub fn clear_stream_cache() {
     rusttube_core::streams::clear_cache();
 }
 
+#[uniffi::export]
+pub fn invalidate_stream(video_id: String) {
+    rusttube_core::streams::invalidate(&video_id);
+}
+
 // ---------------------------------------------------------------- services
 
 #[uniffi::export]

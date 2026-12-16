@@ -42,3 +42,18 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# JNA (net.java.dev.jna:jna@aar) ships no consumer ProGuard rules; libjnidispatch.so
+# looks up Pointer.peer and other JNA members via JNI, and UniFFI bindings resolve
+# Library methods and @Structure.FieldOrder fields by reflection.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.Library { *; }
+-keep class * implements com.sun.jna.Callback { *; }
+-keep class * extends com.sun.jna.Structure {
+    <fields>;
+    <init>(...);
+}
+-keep class * extends com.sun.jna.Structure$ByValue { *; }
+-keep class * extends com.sun.jna.Structure$ByReference { *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**

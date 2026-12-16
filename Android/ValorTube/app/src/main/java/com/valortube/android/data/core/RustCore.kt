@@ -53,9 +53,18 @@ object RustCore {
         }
     }
 
-    suspend fun resolveStreams(videoId: String): FfiStreamInfo? = withContext(Dispatchers.IO) {
+    fun invalidateStream(videoId: String) {
+        if (!initialized) return
+        runCatching { uniffi.rusttube_android_ffi.invalidateStream(videoId) }
+            .onFailure { e -> Log.w(TAG, "invalidateStream($videoId) failed", e) }
+    }
+
+    suspend fun resolveStreams(videoId: String, forceRefresh: Boolean = false): FfiStreamInfo? = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext null
-        runCatching { uniffi.rusttube_android_ffi.resolveStreams(videoId) }
+        runCatching {
+            if (forceRefresh) uniffi.rusttube_android_ffi.invalidateStream(videoId)
+            uniffi.rusttube_android_ffi.resolveStreams(videoId)
+        }
             .onFailure { e -> Log.w(TAG, "resolveStreams($videoId) failed", e) }
             .getOrNull()
     }
