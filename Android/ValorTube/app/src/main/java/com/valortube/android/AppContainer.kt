@@ -42,7 +42,8 @@ class AppContainer(val context: Context) {
     val deArrow = DeArrow()
     val videoHardwareProfile by lazy { detectVideoHardwareProfile(context) }
     val bandwidthMeter by lazy { createSharedBandwidthMeter(context) }
-    val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock, videoHardwareProfile, bandwidthMeter) }
+    val watchReporter = com.valortube.android.data.account.WatchReporter(account, settings, scope)
+    val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock, videoHardwareProfile, bandwidthMeter, watchReporter) }
     val downloads = DownloadRepository(context, db, settings)
     val engagement = com.valortube.android.data.Engagement(this)
     val accountSync = com.valortube.android.data.account.AccountSync(account, library)

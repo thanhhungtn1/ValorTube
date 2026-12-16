@@ -330,7 +330,7 @@ fun CarBoxApp(
         }
     }
     LaunchedEffect(Unit) { links.collect { if (!actions.handleLink(it)) actions.openSearch(it) } }
-    LaunchedEffect(Unit) { openPlayer.collect { if (manager.state.value.current != null) sheet.expand() } }
+    LaunchedEffect(Unit) { openPlayer.collect { if (manager.state.value.current != null) if (sheet.progress.value < 0.5f) sheet.expandToFullscreen() else sheet.expand() } }
     LaunchedEffect(Unit) { openDownloads.collect { actions.openDownloads() } }
     LaunchedEffect(Unit) { container.accountSync.results.collect { actions.toast(it.summary()) } }
     LaunchedEffect(Unit) {

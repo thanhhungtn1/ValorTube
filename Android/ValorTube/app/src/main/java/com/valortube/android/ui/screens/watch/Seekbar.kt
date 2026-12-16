@@ -52,6 +52,8 @@ import com.valortube.android.util.Format
  * The seek bar: played and buffered ranges, chapter gaps, SponsorBlock segments in their
  * category colors, and a thumb that grows while dragging.
  */
+internal val SeekbarHeight = 24.dp
+
 @Composable
 fun Seekbar(
     positionMs: Long,
@@ -75,7 +77,7 @@ fun Seekbar(
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(24.dp)
+            .height(SeekbarHeight)
             .pointerInput(Unit) {
                 detectTapGestures { o -> onSeek((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) }
             }

@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import android.view.OrientationEventListener
 import androidx.activity.ComponentActivity
@@ -33,6 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.valortube.android.player.PlaybackService
 import com.valortube.android.ui.ActivityHooks
 import com.valortube.android.ui.FormFactor
+import com.valortube.android.ui.RotationExit
 import com.valortube.android.ui.StreamTubeRoot
 import com.valortube.android.ui.detectFormFactor
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +48,19 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     private var pip by mutableStateOf(false)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var orientationListener: OrientationEventListener? = null
+    /** Watches for the device turned upright while a landscape video is fullscreen (#488). */
+    private var exitListener: OrientationEventListener? = null
+    private val exitFullscreenFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var exitPending = false
+    // still upright a moment later: leave fullscreen, unless auto-rotate was switched off meanwhile
+    private val exitIfUpright = Runnable {
+        exitPending = false
+        if (fullscreen && autoRotateOn()) {
+            exitListener?.disable()
+            exitFullscreenFlow.tryEmit(Unit)
+        }
+    }
+    override val exitFullscreen get() = exitFullscreenFlow
     private var fullscreen = false
     private var activeFormFactor = FormFactor.Phone
     private var pipSourceRect: android.graphics.Rect? = null
@@ -114,10 +129,34 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         orientationListener?.disable()
+        exitListener?.disable()
+        exitListener = null
+        window.decorView.removeCallbacks(exitIfUpright)
+        exitPending = false
+        val onPhone = activeFormFactor == FormFactor.Phone
         if (on) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-            if (!portraitVideo) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (!portraitVideo && onPhone) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (autoRotateOn()) {
+                    val exit = RotationExit(naturalLandscape(), startArmed = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    exitListener = object : OrientationEventListener(this) {
+                        override fun onOrientationChanged(o: Int) {
+                            if (o == ORIENTATION_UNKNOWN) return
+                            if (exit.onAngle(o)) {
+                                if (!exitPending) {
+                                    exitPending = true
+                                    window.decorView.postDelayed(exitIfUpright, 400)
+                                }
+                            } else {
+                                window.decorView.removeCallbacks(exitIfUpright)
+                                exitPending = false
+                            }
+                        }
+                    }.takeIf { it.canDetectOrientation() }?.also { it.enable() }
+                }
+            }
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
             // The portrait lock below is phone-only: on a car box / TV the
@@ -125,8 +164,12 @@ class MainActivity : ComponentActivity(), ActivityHooks {
             // flips the shell to phone and back in a loop (and the fresh
             // car sheet state re-enters fullscreen), making the wide page
             // and home unreachable after exiting fullscreen.
-            val onPhone = activeFormFactor == FormFactor.Phone
-            if (onPhone && fullscreen && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // Similarly, a tablet's natural orientation is landscape; forcing portrait
+            // on exit would leave it stuck there until the app restarts (#454).
+            val tablet = resources.configuration.smallestScreenWidthDp >= 600
+            if (!onPhone || tablet) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else if (fullscreen && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 // Back to portrait now; follow the sensor again once the phone is held upright,
                 // so it doesn't flip straight back into fullscreen.
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
@@ -226,10 +269,37 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         }
     }
 
+    // the rotation exit only listens while the app is on screen
+    override fun onPause() {
+        super.onPause()
+        exitListener?.disable()
+        window.decorView.removeCallbacks(exitIfUpright)
+        exitPending = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (fullscreen) exitListener?.enable()
+    }
+
+    private fun autoRotateOn(): Boolean =
+        runCatching { Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION) == 1 }.getOrDefault(false)
+
+    /** Whether the device's 0° sensor angle is landscape (most tablets), from the display rotation. */
+    private fun naturalLandscape(): Boolean {
+        @Suppress("DEPRECATION")
+        val rotation = windowManager.defaultDisplay.rotation
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val turned = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270
+        return landscape != turned
+    }
+
     override fun onDestroy() {
         container.player.player.removeListener(playerListener)
         runCatching { unregisterReceiver(pipReceiver) }
         orientationListener?.disable()
+        exitListener?.disable()
+        window.decorView.removeCallbacks(exitIfUpright)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onDestroy()
     }

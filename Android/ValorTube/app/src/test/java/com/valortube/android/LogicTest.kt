@@ -16,6 +16,9 @@ import com.valortube.android.data.prefs.SbCategory
 import com.valortube.android.data.prefs.SegmentAction
 import com.valortube.android.data.prefs.decodeSbActions
 import com.valortube.android.data.prefs.encodeSbActions
+import com.valortube.android.data.services.DaBranding
+import com.valortube.android.data.services.DaThumb
+import com.valortube.android.data.services.selectDeArrowThumbnailTime
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.components.parseTimestamp
 import com.valortube.android.player.QualityOption
@@ -23,6 +26,7 @@ import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.snapshotFlow
 import com.valortube.android.ui.detectFormFactor
 import com.valortube.android.ui.screens.library.dayLabel
+import com.valortube.android.ui.screens.watch.PlayerSheetState
 import com.valortube.android.ui.screens.watch.SheetProgress
 import com.valortube.android.ui.tv.TvFocusMemory
 import com.valortube.android.ui.tv.appendUniqueVideos
@@ -102,6 +106,52 @@ class LogicTest {
         assertFalse(f.allowsVideo(ok.copy(id = "watched")))
         assertFalse(f.allowsVideo(ok.copy(title = "My reaction to this")))
         assertFalse(f.allowsVideo(ok.copy(channelUrl = "https://www.youtube.com/channel/blocked")))
+    }
+
+    @Test fun notInterestedVideosStayOutOfFeeds() {
+        val f = ContentFilter(AppSettings(notInterested = setOf("gone")), emptySet(), emptySet())
+        assertFalse(f.allowsVideo(VideoItem("gone", "Marked")))
+        assertTrue(f.allowsVideo(VideoItem("kept", "Not marked")))
+    }
+
+    @Test fun deArrowThumbnailRankingAndFallback() {
+        val lockedWins = DaBranding(
+            thumbnails = listOf(
+                DaThumb(timestamp = 12.0, votes = 5, locked = false, original = false),
+                DaThumb(timestamp = 45.12, votes = 1, locked = true, original = false),
+                DaThumb(timestamp = 3.0, votes = 9, locked = false, original = false),
+            )
+        )
+        assertEquals(45.12, selectDeArrowThumbnailTime(lockedWins)!!, 0.001)
+
+        val votesWin = DaBranding(
+            thumbnails = listOf(
+                DaThumb(timestamp = 12.0, votes = 2, original = false),
+                DaThumb(timestamp = 3.0, votes = 9, original = false),
+            )
+        )
+        assertEquals(3.0, selectDeArrowThumbnailTime(votesWin)!!, 0.001)
+
+        val originalWins = DaBranding(
+            thumbnails = listOf(
+                DaThumb(original = true, votes = 4, locked = true),
+                DaThumb(timestamp = 30.0, votes = 1),
+            )
+        )
+        assertEquals(null, selectDeArrowThumbnailTime(originalWins))
+
+        val tooEarlySkipped = DaBranding(
+            thumbnails = listOf(
+                DaThumb(timestamp = null, votes = 3),
+                DaThumb(timestamp = 0.0, votes = 2),
+                DaThumb(timestamp = 20.5, votes = 1),
+            )
+        )
+        assertEquals(20.5, selectDeArrowThumbnailTime(tooEarlySkipped)!!, 0.001)
+
+        val randomFrame = DaBranding(randomTime = 0.25, videoDuration = 200.0)
+        assertEquals(50.0, selectDeArrowThumbnailTime(randomFrame)!!, 0.001)
+        assertEquals(null, selectDeArrowThumbnailTime(DaBranding(randomTime = 0.0034, videoDuration = null)))
     }
 
     @Test fun historyDayLabels() {
@@ -294,5 +344,48 @@ class LogicTest {
         runAndAssert(start = 0f, target = 1f, velocity = 15f)
         runAndAssert(start = 1f, target = 0f, velocity = 0f)
         runAndAssert(start = 1f, target = 0f, velocity = -15f)
+    }
+
+    @Test fun playerSheetCollapseFromFullscreenMinimizesDirectly() = runBlocking {
+        val sheet = PlayerSheetState().apply {
+            fullscreen = true
+            panel = com.valortube.android.ui.screens.watch.WatchPanel.Comments
+        }
+        val stepClock = object : MonotonicFrameClock {
+            private var timeNanos = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                timeNanos += 8_000_000L
+                return onFrame(timeNanos)
+            }
+        }
+        sheet.panel = null
+        kotlinx.coroutines.withContext(stepClock) {
+            sheet.collapse()
+        }
+        assertFalse(sheet.fullscreen)
+        assertEquals(0f, sheet.progress.value, 0f)
+        assertEquals(0f, sheet.progress.targetValue, 0f)
+    }
+
+    @Test fun playerSheetExpandToFullscreenSetsFullscreenAndClearsPanel() = runBlocking {
+        val sheet = PlayerSheetState().apply {
+            fullscreen = false
+            panel = com.valortube.android.ui.screens.watch.WatchPanel.Comments
+            progress.snapTo(0f)
+        }
+        val stepClock = object : MonotonicFrameClock {
+            private var timeNanos = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                timeNanos += 8_000_000L
+                return onFrame(timeNanos)
+            }
+        }
+        kotlinx.coroutines.withContext(stepClock) {
+            sheet.expandToFullscreen()
+        }
+        assertTrue(sheet.fullscreen)
+        assertEquals(null, sheet.panel)
+        assertEquals(1f, sheet.progress.value, 0f)
+        assertEquals(1f, sheet.progress.targetValue, 0f)
     }
 }

@@ -279,7 +279,12 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
     // adaptive URLs from this client need a PO token; only the HLS path is usable
     info.audio.clear();
     info.muxed.clear();
-    let (video, audio, hls_orig_lang) = hls_variants(video_id, &hls, !info.is_live).unwrap_or_default();
+    let (video, audio, hls_orig_lang) = match hls_variants(video_id, &hls, !info.is_live) {
+        Ok(v) => v,
+        // a manifest whose audio playlist is gone plays without sound: try another client
+        Err(e) if e.to_string().starts_with("HLS audio") => return Err(anyhow!("{label}: {e}")),
+        Err(_) => Default::default(),
+    };
     info.video = video;
     // audio renditions (dubbed tracks): only names, the proxy picks the playlist
     info.audio = audio;
@@ -293,7 +298,7 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
 
 /// The variants of an HLS master playlist, as formats for the quality menu,
 /// plus its audio renditions (one per language, `audio_language` = display name).
-fn hls_variants(_video_id: &str, master_url: &str, _vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
+fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<StreamFormat>, Vec<StreamFormat>, Option<String>)> {
     let text = http::get_text(master_url)?;
     let attr = |l: &str, k: &str| -> Option<String> {
         let rest = l.split(&format!("{k}=")).nth(1)?;
@@ -375,6 +380,22 @@ fn hls_variants(_video_id: &str, master_url: &str, _vod: bool) -> Result<(Vec<St
             })
             .map(|a| a.quality_label.clone())
     });
+    if vod {
+        // YouTube sometimes serves a manifest whose audio playlists answer 404; mpv/ExoPlayer
+        // then plays the picture silently
+        let media: Vec<&str> = text.lines().filter(|l| l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") && l.contains("URI=\"")).collect();
+        let probe = media
+            .iter()
+            .find(|l| l.contains("acont=original") || l.contains("acont%3Doriginal"))
+            .or(media.first())
+            .and_then(|l| l.split("URI=\"").nth(1)?.split('"').next());
+        if let Some(uri) = probe {
+            if let Err(e) = http::get_text(uri) {
+                eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
+                return Err(anyhow!("HLS audio playlist unavailable"));
+            }
+        }
+    }
     if audio.len() < 2 {
         audio.clear();
     }
@@ -434,6 +455,10 @@ fn android_vr(video_id: &str) -> Result<StreamInfo> {
     }
     let mut info = parse_player(&r);
     info.source = "innertube";
+    if !info.video.is_empty() && info.audio.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
+        eprintln!("[streams] Android VR: {video_id} has {} video formats but no audio", info.video.len());
+        return Err(anyhow!("Android VR: no audio formats"));
+    }
     Ok(info)
 }
 

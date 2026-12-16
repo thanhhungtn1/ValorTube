@@ -123,9 +123,33 @@ class ReturnYouTubeDislike {
 
 data class Branding(val title: String?, val thumbnail: String?)
 
-@Serializable private data class DaTitle(val title: String, val original: Boolean = false, val votes: Int = 0, val locked: Boolean = false)
-@Serializable private data class DaThumb(val timestamp: Double? = null, val original: Boolean = false, val votes: Int = 0, val locked: Boolean = false)
-@Serializable private data class DaBranding(val titles: List<DaTitle> = emptyList(), val thumbnails: List<DaThumb> = emptyList())
+@Serializable internal data class DaTitle(val title: String, val original: Boolean = false, val votes: Int = 0, val locked: Boolean = false)
+@Serializable internal data class DaThumb(val timestamp: Double? = null, val original: Boolean = false, val votes: Int = 0, val locked: Boolean = false)
+@Serializable internal data class DaBranding(
+    val titles: List<DaTitle> = emptyList(),
+    val thumbnails: List<DaThumb> = emptyList(),
+    val randomTime: Double? = null,
+    val videoDuration: Double? = null,
+)
+
+/**
+ * Picks the thumbnail timestamp for a video, matching DeArrow's extension and the Rust core (#585):
+ * best submission (locked first, then most votes, ignoring negative-voted unlocked ones),
+ * returning `null` if that winner marks "keep original", skipping times under 1s, and falling
+ * back to `randomTime * videoDuration` when >= 1s.
+ */
+internal fun selectDeArrowThumbnailTime(b: DaBranding): Double? {
+    val ranked = b.thumbnails
+        .filter { it.votes >= 0 || it.locked }
+        .sortedWith(compareByDescending<DaThumb> { it.locked }.thenByDescending { it.votes })
+    if (ranked.firstOrNull()?.original == true) return null
+    ranked.firstOrNull { t -> !t.original && t.timestamp?.let { it.isFinite() && it >= 1.0 } == true }
+        ?.timestamp
+        ?.let { return it }
+    val random = b.randomTime ?: return null
+    val duration = b.videoDuration ?: return null
+    return (random * duration).takeIf { it.isFinite() && it >= 1.0 }
+}
 
 class DeArrow {
     private val cache = ConcurrentHashMap<String, Branding>()
@@ -140,8 +164,8 @@ class DeArrow {
             val map = json.decodeFromString<Map<String, DaBranding>>(body)
             val b = map[videoId]
             val title = b?.titles?.firstOrNull { !it.original && (it.locked || it.votes >= 0) }?.title?.let(::cleanTitle)
-            val thumb = b?.thumbnails?.firstOrNull { !it.original && (it.locked || it.votes >= 0) && it.timestamp != null }?.let {
-                "${thumbServer.trimEnd('/')}/api/v1/getThumbnail?videoID=$videoId&time=${it.timestamp}"
+            val thumb = b?.let(::selectDeArrowThumbnailTime)?.let { ts ->
+                "${thumbServer.trimEnd('/')}/api/v1/getThumbnail?videoID=$videoId&time=$ts"
             }
             Branding(title, thumb)
         }

@@ -212,8 +212,31 @@ private class ShortsPlayer(private val c: AppContainer) {
         .apply { repeatMode = Player.REPEAT_MODE_ONE }
     var currentId: String? = null
 
+    /** Its own report to the account's history, so the main player's goes on when it plays again. */
+    private val reporter = com.valortube.android.data.account.WatchReporter(c.account, c.settings, c.scope)
+    private val position get() = player.currentPosition.coerceAtLeast(0) / 1000.0
+    private val ticker = c.scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            if (player.isPlaying) reporter.progress(position, playing = true)
+        }
+    }
+
+    init {
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) reporter.progress(position, playing = false)
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) reporter.seeked(newPosition.positionMs / 1000.0)
+            }
+        })
+    }
+
     suspend fun load(v: VideoItem): VideoDetails {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            if (currentId != null && currentId != v.id) reporter.finish(position)
             currentId = v.id
             player.stop()
             player.clearMediaItems()
@@ -242,12 +265,18 @@ private class ShortsPlayer(private val c: AppContainer) {
             player.setMediaSource(MediaSources.build(d, audioOnly = false))
             player.prepare()
             player.playWhenReady = true
+            reporter.begin(d.id, 0.0, d.durationSec.toDouble())
         }
         c.library.recordWatch(d.toVideoItem().copy(isShort = true))
         return d
     }
 
-    fun release() = player.release()
+    fun release() {
+        ticker.cancel()
+        reporter.finish(position)
+        reporter.close()
+        player.release()
+    }
 }
 
 @Composable
@@ -604,6 +633,7 @@ private fun ShortsComments(c: AppContainer, video: VideoItem, onDismiss: () -> U
             onLink = onLink,
             modifier = Modifier.fillMaxSize(),
             onSignIn = { onDismiss(); actions.openAccount() },
+            creatorAvatar = c.youtube.cachedDetails(video.id)?.channelAvatar ?: video.channelAvatar,
         )
     }
 }

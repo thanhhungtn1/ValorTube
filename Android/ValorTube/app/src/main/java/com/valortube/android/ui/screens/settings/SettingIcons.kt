@@ -112,7 +112,7 @@ private val RULES: List<Pair<List<String>, () -> ImageVector>> = listOf(
     listOf("wi-fi only") to { Icons.Outlined.Wifi },
     listOf("quality") to { Icons.Outlined.HighQuality },
     listOf("autoplay", "play next") to { Icons.Outlined.SkipNext },
-    listOf("picture-in-picture") to { Icons.Outlined.PictureInPicture },
+    listOf("mini player", "picture-in-picture") to { Icons.Outlined.PictureInPicture },
     listOf("resume") to { Icons.Outlined.Restore },
     listOf("loop") to { Icons.Outlined.Repeat },
     listOf("rotate") to { Icons.Outlined.ScreenRotation },

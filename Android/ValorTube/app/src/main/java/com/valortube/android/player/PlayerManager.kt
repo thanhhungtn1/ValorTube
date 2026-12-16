@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.valortube.android.data.LibraryRepository
 import com.valortube.android.data.core.RustCore
 import com.valortube.android.data.YouTubeRepository
+import com.valortube.android.data.account.WatchReporter
 import com.valortube.android.data.model.VideoDetails
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.data.prefs.K
@@ -110,6 +111,7 @@ class PlayerManager(
     private val sponsorBlock: SponsorBlock,
     private val hardwareProfile: VideoHardwareProfile = detectVideoHardwareProfile(context),
     private val bandwidthMeter: DefaultBandwidthMeter = createSharedBandwidthMeter(context),
+    private val reporter: WatchReporter? = null,
 ) {
     val trackSelector: DefaultTrackSelector = createAdaptiveTrackSelector(context, hardwareProfile)
 
@@ -153,6 +155,14 @@ class PlayerManager(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) startTicker() else savePosition()
+                // A pause by the user (not buffering or the end) goes to the account's history at once.
+                if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) {
+                    reporter?.progress(seconds(player.currentPosition), playing = false)
+                }
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) reporter?.seeked(seconds(newPosition.positionMs))
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -163,7 +173,10 @@ class PlayerManager(
                     retriedAfterError = false
                     if (!recordedHistory) {
                         recordedHistory = true
-                        _state.value.details?.let { d -> scope.launch { library.recordWatch(d.toVideoItem()) } }
+                        _state.value.details?.let { d ->
+                            scope.launch { library.recordWatch(d.toVideoItem()) }
+                            reporter?.begin(d.id, seconds(player.currentPosition), d.durationSec.toDouble())
+                        }
                     }
                 }
                 if (playbackState == Player.STATE_ENDED) onEnded()
@@ -266,6 +279,7 @@ class PlayerManager(
     /** Plays a downloaded file. Details (comments, related) still load from YouTube when online. */
     fun playOffline(video: VideoItem, uri: android.net.Uri) {
         savePosition()
+        finishReport()
         loadJob?.cancel()
         skippedThisView = mutableSetOf()
         recordedHistory = false
@@ -318,6 +332,8 @@ class PlayerManager(
     private fun load(video: VideoItem, startMs: Long?) {
         cancelAutoplay()
         savePosition()
+        // A retry of the same video goes on with the same report.
+        if (video.id != _state.value.current?.id) finishReport()
         loadJob?.cancel()
         skippedThisView = mutableSetOf()
         recordedHistory = false
@@ -424,7 +440,7 @@ class PlayerManager(
         val name = e::class.java.simpleName
         val msg = e.message.orEmpty()
         return when {
-            name.contains("AgeRestricted") -> "This video is age-restricted and can't be played without signing in."
+            name.contains("AgeRestricted") -> "This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in."
             name.contains("Private") -> "This video is private."
             name.contains("Geographic") -> "This video isn't available in your country."
             name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
@@ -471,6 +487,7 @@ class PlayerManager(
 
     private fun onEnded() {
         savePosition(finished = true)
+        finishReport()
         val s = _state.value
         if (s.sleepAtEnd) { _state.update { it.copy(sleepAtEnd = false) }; return }
         if (s.loop) return
@@ -533,6 +550,7 @@ class PlayerManager(
     fun stop() {
         cancelAutoplay()
         savePosition()
+        finishReport()
         loadJob?.cancel()
         player.stop()
         player.clearMediaItems()
@@ -753,6 +771,7 @@ class PlayerManager(
                 val st = _state.value
                 if (player.isPlaying) {
                     checkSegments(player.currentPosition)
+                    reporter?.progress(seconds(player.currentPosition), playing = true)
                     if (System.currentTimeMillis() - lastSavedAt > 5_000) savePosition()
                 }
                 if (st.sleepAt in 1..System.currentTimeMillis()) {
@@ -769,6 +788,13 @@ class PlayerManager(
     fun updateProgress() {
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((_state.value.details?.durationSec ?: 0) * 1000)
         _progress.value = Progress(player.currentPosition.coerceAtLeast(0), dur, player.bufferedPosition)
+    }
+
+    private fun seconds(ms: Long) = ms.coerceAtLeast(0) / 1000.0
+
+    /** The last report to the account's history for the video being left. */
+    private fun finishReport() {
+        if (_state.value.current != null) reporter?.finish(seconds(player.currentPosition))
     }
 
     private fun savePosition(finished: Boolean = false) {
