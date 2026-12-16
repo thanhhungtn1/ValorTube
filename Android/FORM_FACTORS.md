@@ -14,7 +14,7 @@ workflow studied in the [appendix](#appendix-reference-study--ytm-rs-fworkingwor
   HTTP, InnerTube player parsing, stream resolution via the
   visionOS/iOS/Android VR/Android clients, SponsorBlock/DeArrow/RYD),
   exposed through `crates/rusttube-android-ffi` (UniFFI). Build with
-  `Android/StreamTube-Android/build-rust.ps1` (cargo-ndk, 3 ABIs +
+  `Android/ValorTube/build-rust.ps1` (cargo-ndk, 3 ABIs +
   generated Kotlin bindings; outputs gitignored, built in CI).
   `PlayerManager` tries the core first for playback streams and
   SponsorBlock segments, falling back to the existing NewPipe/Kotlin paths.
@@ -121,7 +121,7 @@ Code adaptations applied from ytm-rs's TV tuning:
 
 | Decision | Choice | Why |
 |---|---|---|
-| Android codebase | The existing Kotlin app in `Android/StreamTube-Android/` | It is already a complete, released client (v1.2.0): Compose + Media3/ExoPlayer + Room + NewPipeExtractor + its own InnerTube client. See [Why not port the Rust app](#why-not-port-the-rust-desktop-app). |
+| Android codebase | The existing Kotlin app in `Android/ValorTube/` | It is already a complete, released client (v1.2.0): Compose + Media3/ExoPlayer + Room + NewPipeExtractor + its own InnerTube client. See [Why not port the Rust app](#why-not-port-the-rust-desktop-app). |
 | Number of APKs | **One universal APK** for all three form factors, chosen at runtime | The in-app updater and the release workflow assume a single `StreamTube-Android-<version>.apk` asset (`data/update/AppUpdater.kt`, `.github/workflows/android-release.yml`). Flavours with different `applicationId`s would break update checks and double the QA/signing surface. |
 | TV entry point | Same `MainActivity`, second intent-filter (`LEANBACK_LAUNCHER`) + banner, root composable dispatched by detected form factor | `PlayerManager` lives in the application-scoped `AppContainer`, and `MainActivity` already owns PiP/fullscreen/MediaSession wiring. A separate `TvActivity` would duplicate that lifecycle for no benefit. |
 | TV widgets | `androidx.tv:tv-material` (Compose TV Material 3 cards) + existing `material3` for shared screens | No Leanback (Views) library. D-pad focus patterns (`focusRestorer`, `saveFocusedChild`, focus groups) come from Compose TV samples. |
@@ -160,7 +160,7 @@ does not design around defeating driving restrictions.
 
 There are **two independent clients** in this repo; they share no code.
 
-| | Desktop (repo root) | Android (`Android/StreamTube-Android/`) |
+| | Desktop (repo root) | Android (`Android/ValorTube/`) |
 |---|---|---|
 | Language / UI | Rust + GPUI (`gpui-kit 0.10`), 66 files, ~42k LOC | Kotlin + Jetpack Compose (Material 3), 76 files, ~15.7k LOC |
 | Player | libmpv loaded dynamically (`src/player/mpv.rs`) | Media3 ExoPlayer (`player/PlayerManager.kt`) |
@@ -208,7 +208,7 @@ lists) copied into `src/test/`.
 
 ## Phone: current state (verified)
 
-`Android/StreamTube-Android/app/build.gradle.kts`:
+`Android/ValorTube/app/build.gradle.kts`:
 
 - `namespace`/`applicationId` `com.valortube.android`, `minSdk 26`,
   `targetSdk/compileSdk 36`, `versionCode 4`, `versionName 1.2.0`.
@@ -259,7 +259,7 @@ Environment fixes needed first — both are undocumented upstream:
    platforms/android-36`; `sdkmanager` is not on PATH here). Build-tools
    36.0.0 was already present.
 
-Commands (from `Android/StreamTube-Android/`):
+Commands (from `Android/ValorTube/`):
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"

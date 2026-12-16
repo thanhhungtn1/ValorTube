@@ -35,7 +35,7 @@ not after a build fails — a skill read late is a rewrite.
 - Load eagerly and follow it; if two overlap, load both. Open only the
   `references/` files its `SKILL.md` points at, not the whole folder.
 - Stale assumptions are the usual cause of "it compiles but is wrong": read the
-  real versions from `Android/StreamTube-Android/gradle/libs.versions.toml`
+  real versions from `Android/ValorTube/gradle/libs.versions.toml`
   and `app/build.gradle.kts` (API 36, minSdk 26) instead of memory, and take
   API/Play requirements from the skill.
 - A skill is guidance, not proof. Still build and check per this file
@@ -44,7 +44,7 @@ not after a build fails — a skill read late is a rewrite.
   LiteRT, Play Billing) unless the task is actually about them.
 
 Paths below are relative to
-`Android/StreamTube-Android/app/src/main/java/com/valortube/android/`.
+`Android/ValorTube/app/src/main/java/com/valortube/android/`.
 
 | You are touching | Load first |
 | --- | --- |
@@ -67,7 +67,7 @@ Paths below are relative to
 
 - **Build the Rust core first.** The APK needs `jniLibs/*.so` and the
   generated UniFFI bindings, both gitignored:
-  `Android/StreamTube-Android/build-rust.ps1 [-Release]` (cargo-ndk,
+  `Android/ValorTube/build-rust.ps1 [-Release]` (cargo-ndk,
   NDK 27.x, Android targets installed), then Gradle. CI does the same
   steps in `.github/workflows/android.yml`.
 - **Tests need JDK 21** (Robolectric's SDK 36 sandbox refuses JDK 17;
@@ -83,7 +83,7 @@ Paths below are relative to
 
 - When verification is done, push the APK to the TV/Chromecast before
   reporting done: **always build the final release** for device checks
-  (`assembleRelease` in `Android/StreamTube-Android`, never
+  (`assembleRelease` in `Android/ValorTube`, never
   `assembleDebug`). If the signing secrets aren't available locally,
   sign the release APK with the debug key
   (`apksigner sign --ks ~/.android/debug.keystore`) for device

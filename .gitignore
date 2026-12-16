@@ -17,11 +17,12 @@ Thumbs.db
 /third_party/vulkan/
 
 # Android build outputs and signing keys (stored in GitHub Secrets for CI)
-Android/StreamTube-Android/.gradle/
-Android/StreamTube-Android/**/build/
-Android/StreamTube-Android/local.properties
-Android/StreamTube-Android/keystore/
+Android/ValorTube/.gradle/
+Android/ValorTube/.kotlin/
+Android/ValorTube/**/build/
+Android/ValorTube/local.properties
+Android/ValorTube/keystore/
 # Rust core Android build outputs (build-rust.ps1 regenerates them; CI builds them)
 /crates/target/
-Android/StreamTube-Android/app/src/main/jniLibs/
-Android/StreamTube-Android/app/src/main/java/uniffi/
+Android/ValorTube/app/src/main/jniLibs/
+Android/ValorTube/app/src/main/java/uniffi/

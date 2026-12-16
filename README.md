@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Android/StreamTube-Android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Valor Tube" width="128">
+  <img src="Android/ValorTube/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Valor Tube" width="128">
 </p>
 
 <h1 align="center">Valor Tube</h1>
@@ -23,7 +23,7 @@ Valor Tube is a native Android YouTube client (`com.valortube.android`, Android 
 
 ## One APK, Three Form Factors
 
-Runtime detection in [`DeviceFormFactor.kt`](Android/StreamTube-Android/app/src/main/java/com/valortube/android/ui/DeviceFormFactor.kt) (with a manual override in *Settings → General → Form factor*) selects the shell best suited to the screen:
+Runtime detection in [`DeviceFormFactor.kt`](Android/ValorTube/app/src/main/java/com/valortube/android/ui/DeviceFormFactor.kt) (with a manual override in *Settings → General → Form factor*) selects the shell best suited to the screen:
 
 - **Phone & Tablet**: Floating glass bottom navigation, artwork-tinted dynamic backdrop and accent colors, draggable mini-player, Picture-in-Picture, double-tap/swipe/hold-2x player gestures, vertical Shorts viewer, and fullscreen swipe-up *More videos*.
 - **Google TV & Android TV**: Dedicated 10-foot remote-first shell with a sliding overlay drawer, `TvFocusMemory` focus restoration, category shelves with muted hover previews, D-pad seekbar/transport/Up Next/comments player, search with live preview pane, and device-code sign-in without typing on a TV keyboard.
@@ -99,24 +99,24 @@ git clone https://github.com/thanhhungtn1/ValorTube.git
 cd ValorTube
 
 # 1. Build the shared Rust core (.so libraries + UniFFI Kotlin bindings)
-.\Android\StreamTube-Android\build-rust.ps1 -Release
+.\Android\ValorTube\build-rust.ps1 -Release
 
 # 2. Run Rust core host tests
 cargo test --manifest-path crates/Cargo.toml -p rusttube-core
 
 # 3. Build Android APK & run unit tests (JDK 21)
-cd Android\StreamTube-Android
+cd Android\ValorTube
 .\gradlew.bat testDebugUnitTest --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.NewFeaturesTest"
 .\gradlew.bat assembleDebug
 ```
 
-For signed release builds (`assembleRelease`), configure `Android/StreamTube-Android/keystore/keystore.properties` (or `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). See [`.github/workflows/android.yml`](.github/workflows/android.yml) and [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) for the full CI pipeline.
+For signed release builds (`assembleRelease`), configure `Android/ValorTube/keystore/keystore.properties` (or `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). See [`.github/workflows/android.yml`](.github/workflows/android.yml) and [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) for the full CI pipeline.
 
 ## Repository layout
 
 ```text
 Android/
-  StreamTube-Android/       Android app (Kotlin, Jetpack Compose, Media3, Room)
+  ValorTube/                Android app (Kotlin, Jetpack Compose, Media3, Room)
   FORM_FACTORS.md           Phone, Google TV, and Car AI-box architecture notes
   RELEASE_NOTES.md          Android release notes
 crates/

@@ -16,7 +16,7 @@ into a platform-free crate, exposed to Kotlin through UniFFI.
 Build (from the repo root, needs Android NDK + rustup Android targets):
 
 ```powershell
-cd Android\StreamTube-Android
+cd Android\ValorTube
 .\build-rust.ps1            # debug .so files, or -Release for release
 .\gradlew.bat assembleDebug # or assembleRelease
 ```
