@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,17 +128,13 @@ private data class Tab(val route: Any, val label: String, val icon: ImageVector,
 @Composable
 fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<String>, openPlayer: Flow<Unit>, openDownloads: Flow<Unit>) {
     val settings by container.settings.settings.collectAsState()
-    // Artwork-driven accent + backdrop art (ytm-rs style): sampled above the
+    // Artwork-driven accent + ambient glow (ytm-rs style): sampled above the
     // theme so the whole shell (phone, car, TV) re-tints with the video.
     val currentThumb by remember(container.player) {
         container.player.state.map { it.current?.thumbnail }.distinctUntilChanged()
     }.collectAsState(initial = null)
-    val artAccent = com.valortube.android.ui.components.rememberArtworkAccent(currentThumb)
-    var lastArt by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(currentThumb) {
-        currentThumb?.let { lastArt = it }
-    }
-    StreamTubeTheme(settings, accentOverride = artAccent) {
+    val artworkColors = com.valortube.android.ui.components.rememberArtworkColors(currentThumb)
+    StreamTubeTheme(settings, accentOverride = artworkColors.accent) {
         // One APK, three shells (ytm-rs workflow): TV gets its own remote-first
         // root; car boxes get the dedicated car shell; phones this root.
         val formFactor = rememberFormFactor(settings.formFactorOverride)
@@ -155,7 +153,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             }
         }
-        CompositionLocalProvider(LocalFormFactor provides formFactor) {
+        CompositionLocalProvider(LocalFormFactor provides formFactor, LocalAmbientColors provides artworkColors) {
         if (formFactor == FormFactor.Tv) {
             com.valortube.android.ui.tv.TvApp(container, hooks, links, openPlayer, openDownloads)
             return@CompositionLocalProvider
@@ -169,6 +167,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         val sheet = remember { PlayerSheetState() }
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
         var menuFor by remember { mutableStateOf<MenuTarget?>(null) }
         var saveFor by remember { mutableStateOf<VideoItem?>(null) }
         var downloadFor by remember { mutableStateOf<VideoItem?>(null) }
@@ -180,34 +180,41 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
 
         val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-        val actions = remember(nav) {
+        val actions = remember(nav, focusManager, keyboard) {
+            fun dismissKeyboard() {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            }
             object : AppActions {
                 override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) {
+                    dismissKeyboard()
                     manager.play(video, queue, queueTitle, startMs)
                     sheet.panel = null
                     scope.launch { sheet.expand() }
                 }
                 override fun playOffline(video: VideoItem, uri: android.net.Uri) {
+                    dismissKeyboard()
                     manager.playOffline(video, uri)
                     sheet.panel = null
                     scope.launch { sheet.expand() }
                 }
                 override fun openShort(video: VideoItem, list: List<VideoItem>) {
+                    dismissKeyboard()
                     val shorts = list.filter { it.isShort }.ifEmpty { listOf(video) }
                     shortsSession = ShortsSession(shorts, shorts.indexOfFirst { it.id == video.id }.coerceAtLeast(0))
                     collapsePlayer()
                     nav.navigate(ShortsViewerRoute)
                 }
-                override fun openChannel(url: String, name: String?) { collapsePlayer(); nav.navigate(ChannelRoute(url, name)) }
-                override fun openPlaylist(url: String) { collapsePlayer(); nav.navigate(PlaylistRoute(url)) }
-                override fun openLocalPlaylist(id: Long) { collapsePlayer(); nav.navigate(LocalPlaylistRoute(id)) }
+                override fun openChannel(url: String, name: String?) { dismissKeyboard(); collapsePlayer(); nav.navigate(ChannelRoute(url, name)) }
+                override fun openPlaylist(url: String) { dismissKeyboard(); collapsePlayer(); nav.navigate(PlaylistRoute(url)) }
+                override fun openLocalPlaylist(id: Long) { dismissKeyboard(); collapsePlayer(); nav.navigate(LocalPlaylistRoute(id)) }
                 override fun openSearch(query: String?) { collapsePlayer(); nav.navigate(SearchRoute(query)) }
-                override fun openSettings(category: String?) { collapsePlayer(); nav.navigate(SettingsRoute(category)) }
-                override fun openHistory() { nav.navigate(HistoryRoute) }
-                override fun openAccount() { collapsePlayer(); nav.navigate(AccountRoute) { launchSingleTop = true } }
-                override fun openDownloads() { collapsePlayer(); nav.navigate(DownloadsRoute) }
-                override fun openSubscriptionsManager() { nav.navigate(ChannelsRoute) }
-                override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) { menuFor = MenuTarget(video, playlistId, fromHistory) }
+                override fun openSettings(category: String?) { dismissKeyboard(); collapsePlayer(); nav.navigate(SettingsRoute(category)) }
+                override fun openHistory() { dismissKeyboard(); nav.navigate(HistoryRoute) }
+                override fun openAccount() { dismissKeyboard(); collapsePlayer(); nav.navigate(AccountRoute) { launchSingleTop = true } }
+                override fun openDownloads() { dismissKeyboard(); collapsePlayer(); nav.navigate(DownloadsRoute) }
+                override fun openSubscriptionsManager() { dismissKeyboard(); nav.navigate(ChannelsRoute) }
+                override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) { dismissKeyboard(); menuFor = MenuTarget(video, playlistId, fromHistory) }
                 override fun share(title: String, url: String) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title)
                     context.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -318,7 +325,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
 
             Box(Modifier.fillMaxSize()) {
                 com.valortube.android.ui.components.GlassBackdrop(
-                    artUrl = lastArt,
+                    ambientColors = artworkColors,
                     dimProvider = { if (hasPlayer) sheet.progress.value else 0f },
                     paused = sheet.fullscreen,
                     modifier = Modifier.fillMaxSize(),

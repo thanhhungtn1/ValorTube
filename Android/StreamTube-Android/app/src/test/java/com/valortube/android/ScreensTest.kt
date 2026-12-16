@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.semantics.getOrNull
@@ -730,15 +731,33 @@ class TvPlayerDpadTest {
                 id = "dQw4w9WgXcQ",
                 title = "Test TV Video",
                 description = "",
+                descriptionIsHtml = false,
                 channelName = "Test Channel",
                 channelUrl = "https://www.youtube.com/channel/UC_test",
                 channelAvatar = null,
                 channelSubscribers = 1000,
+                channelVerified = true,
                 viewCount = 5000,
                 likeCount = 200,
                 uploadedText = "1 day ago",
+                uploadedAt = null,
                 durationSec = 212,
+                thumbnail = VideoItem.thumbnailFor("dQw4w9WgXcQ"),
+                isLive = false,
+                isShort = false,
+                hlsUrl = null,
+                dashUrl = null,
+                videoStreams = emptyList(),
+                audioStreams = emptyList(),
+                muxedStreams = emptyList(),
+                chapters = emptyList(),
+                captions = emptyList(),
+                storyboards = emptyList(),
                 related = relatedItems,
+                tags = emptyList(),
+                category = null,
+                license = null,
+                ageLimit = 0,
             ),
         )
 
@@ -881,10 +900,15 @@ class TvSidebarAndBackTest {
             compose.waitForIdle()
         }
 
+        fun pressBack() {
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+        }
+
         // First Back on Home opens the sidebar instead of closing the app.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
+        pressBack()
         compose.onNode(hasText("Subscriptions")).assertExists()
         org.junit.Assert.assertFalse(exited)
 
@@ -910,30 +934,22 @@ class TvSidebarAndBackTest {
         compose.onNode(hasText("Subscriptions")).assertDoesNotExist()
 
         // Back opens sidebar again; second Back shows Exit confirmation dialog.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
+        pressBack()
         compose.onNode(hasText("Subscriptions")).assertExists()
 
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
+        pressBack()
         compose.onNode(hasText("Exit Valor Tube?")).assertExists()
         compose.onNode(hasText("Exit")).assertIsFocused()
         org.junit.Assert.assertFalse(exited)
 
         // Back dismisses the confirmation dialog back to the sidebar.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
+        pressBack()
         compose.onNode(hasText("Exit Valor Tube?")).assertDoesNotExist()
         compose.onNode(hasText("Subscriptions")).assertExists()
         org.junit.Assert.assertFalse(exited)
 
         // Second Back opens confirmation dialog again -> Center on Exit calls onExit.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
+        pressBack()
         compose.onNode(hasText("Exit")).assertIsFocused()
         press(androidx.compose.ui.input.key.Key.DirectionCenter)
         org.junit.Assert.assertTrue(exited)
@@ -1061,6 +1077,70 @@ class TvHomeChipsDpadTest {
         }
         assertChipFocused("All")
         press(androidx.compose.ui.input.key.Key.DirectionLeft)
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        compose.onNode(hasText("Subscriptions")).assertExists()
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun tvHomeHeldAndFastLeftDoesNotOpenSidebar() {
+        val hooks = object : ActivityHooks {
+            override val isInPictureInPicture = false
+            override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {}
+            override fun ensureMediaSession() {}
+        }
+        val keyboardInputMode = object : androidx.compose.ui.input.InputModeManager {
+            override val inputMode = androidx.compose.ui.input.InputMode.Keyboard
+            override fun requestInputMode(inputMode: androidx.compose.ui.input.InputMode) = true
+        }
+        compose.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalInputModeManager provides keyboardInputMode) {
+                StreamTubeTheme(c.settings.current) {
+                    com.valortube.android.ui.tv.TvApp(container = c, hooks = hooks, links = emptyFlow())
+                }
+            }
+        }
+
+        compose.waitUntil(60_000) {
+            runCatching { compose.onNode(hasText("Live")).fetchSemanticsNode(); true }.getOrDefault(false)
+        }
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+
+        compose.onNode(hasText("Live")).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        compose.onNode(hasText("Live")).assertIsFocused()
+
+        // Rapid Left taps (60ms apart) past "All" must stop at "All" without opening sidebar.
+        repeat(8) {
+            compose.onRoot().performKeyInput {
+                keyDown(androidx.compose.ui.input.key.Key.DirectionLeft)
+                keyUp(androidx.compose.ui.input.key.Key.DirectionLeft)
+            }
+            compose.mainClock.advanceTimeBy(60)
+            compose.waitForIdle()
+        }
+        compose.onAllNodes(hasText("All")).filter(androidx.compose.ui.test.isFocused()).assertCountEquals(1)
+        compose.onNode(hasText("Subscriptions")).assertDoesNotExist()
+
+        // Held Left repeat (repeatCount > 0) on "All" must NOT open sidebar.
+        compose.onRoot().performKeyPress(
+            androidx.compose.ui.input.key.KeyEvent(
+                android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT, 2),
+            ),
+        )
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("All")).filter(androidx.compose.ui.test.isFocused()).assertCountEquals(1)
+        compose.onNode(hasText("Subscriptions")).assertDoesNotExist()
+
+        // Deliberate Left press after pausing > 220ms on "All" opens the sidebar.
+        compose.mainClock.advanceTimeBy(350)
+        compose.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionLeft)
+            keyUp(androidx.compose.ui.input.key.Key.DirectionLeft)
+        }
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
         compose.onNode(hasText("Subscriptions")).assertExists()

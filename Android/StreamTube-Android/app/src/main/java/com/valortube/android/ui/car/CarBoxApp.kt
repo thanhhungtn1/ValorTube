@@ -7,10 +7,19 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +38,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +65,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,10 +82,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -170,6 +192,8 @@ fun CarBoxApp(
     val account by container.account.account.collectAsState(initial = null)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val manager = container.player
     val sheet = remember { PlayerSheetState() }
     val snackbar = remember { SnackbarHostState() }
@@ -178,13 +202,21 @@ fun CarBoxApp(
     var dest by remember { mutableStateOf<CarDest>(CarDest.Home) }
     // Single search query owned by the top-bar pill (ytm-rs pattern);
     // SearchScreen hides its own field in car mode and follows this.
-    var carQuery by remember { mutableStateOf("") }
+    var carQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var carSearchEditing by rememberSaveable { mutableStateOf(true) }
+    var carSearchSubmitToken by remember { mutableIntStateOf(0) }
+    var sidebarCollapsed by rememberSaveable { mutableStateOf(false) }
     val backStack = remember { mutableStateListOf<CarDest>() }
     var menuFor by remember { mutableStateOf<MenuTarget?>(null) }
     var saveFor by remember { mutableStateOf<VideoItem?>(null) }
     var downloadFor by remember { mutableStateOf<VideoItem?>(null) }
     var shortsSession by remember { mutableStateOf<ShortsSession?>(null) }
     val saveableHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
 
     fun nav(d: CarDest) {
         if (d == dest) return
@@ -203,35 +235,50 @@ fun CarBoxApp(
         return false
     }
 
-    val actions = remember(container) {
+    val actions = remember(container, focusManager, keyboard) {
         object : AppActions {
             override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) {
+                dismissKeyboard()
                 manager.play(video, queue, queueTitle, startMs)
                 sheet.panel = null
                 scope.launch { sheet.expand() }
             }
             override fun playOffline(video: VideoItem, uri: android.net.Uri) {
+                dismissKeyboard()
                 manager.playOffline(video, uri)
                 sheet.panel = null
                 scope.launch { sheet.expand() }
             }
             override fun openShort(video: VideoItem, list: List<VideoItem>) {
+                dismissKeyboard()
                 val shorts = list.filter { it.isShort }.ifEmpty { listOf(video) }
                 val session = ShortsSession(shorts, shorts.indexOfFirst { it.id == video.id }.coerceAtLeast(0))
                 shortsSession = session
                 collapsePlayer()
                 nav(CarDest.Shorts(session))
             }
-            override fun openChannel(url: String, name: String?) { collapsePlayer(); nav(CarDest.Channel(url, name)) }
-            override fun openPlaylist(url: String) { collapsePlayer(); nav(CarDest.Playlist(url)) }
-            override fun openLocalPlaylist(id: Long) { collapsePlayer(); nav(CarDest.LocalPlaylist(id)) }
-            override fun openSearch(query: String?) { collapsePlayer(); nav(CarDest.Search(query)) }
-            override fun openSettings(category: String?) { collapsePlayer(); nav(CarDest.Settings(category)) }
-            override fun openHistory() { nav(CarDest.History) }
-            override fun openAccount() { collapsePlayer(); nav(CarDest.Account) }
-            override fun openDownloads() { collapsePlayer(); nav(CarDest.Downloads) }
-            override fun openSubscriptionsManager() { nav(CarDest.Channels) }
+            override fun openChannel(url: String, name: String?) { dismissKeyboard(); collapsePlayer(); nav(CarDest.Channel(url, name)) }
+            override fun openPlaylist(url: String) { dismissKeyboard(); collapsePlayer(); nav(CarDest.Playlist(url)) }
+            override fun openLocalPlaylist(id: Long) { dismissKeyboard(); collapsePlayer(); nav(CarDest.LocalPlaylist(id)) }
+            override fun openSearch(query: String?) {
+                collapsePlayer()
+                if (!query.isNullOrBlank()) {
+                    carQuery = TextFieldValue(query, TextRange(query.length))
+                    carSearchEditing = false
+                    carSearchSubmitToken++
+                    dismissKeyboard()
+                } else {
+                    carSearchEditing = true
+                }
+                nav(CarDest.Search(query))
+            }
+            override fun openSettings(category: String?) { dismissKeyboard(); collapsePlayer(); nav(CarDest.Settings(category)) }
+            override fun openHistory() { dismissKeyboard(); nav(CarDest.History) }
+            override fun openAccount() { dismissKeyboard(); collapsePlayer(); nav(CarDest.Account) }
+            override fun openDownloads() { dismissKeyboard(); collapsePlayer(); nav(CarDest.Downloads) }
+            override fun openSubscriptionsManager() { dismissKeyboard(); nav(CarDest.Channels) }
             override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) {
+                dismissKeyboard()
                 menuFor = MenuTarget(video, playlistId, fromHistory)
             }
             override fun share(title: String, url: String) {
@@ -248,7 +295,7 @@ fun CarBoxApp(
                     if (r == SnackbarResult.ActionPerformed) action?.invoke()
                 }
             }
-            override fun back() { pop() }
+            override fun back() { dismissKeyboard(); pop() }
             override fun handleLink(url: String): Boolean {
                 if (!Regex("(youtube\\.com|youtu\\.be|youtube-nocookie\\.com)", RegexOption.IGNORE_CASE).containsMatchIn(url)) return false
                 scope.launch {
@@ -271,7 +318,10 @@ fun CarBoxApp(
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) {
-            carQuery = spoken
+            carQuery = TextFieldValue(spoken, TextRange(spoken.length))
+            carSearchEditing = false
+            carSearchSubmitToken++
+            dismissKeyboard()
             nav(CarDest.Search(spoken))
         }
     }
@@ -324,10 +374,10 @@ fun CarBoxApp(
         Box(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                 // Keep the whole shell below the system status bar.
-                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars),
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                .pointerInput(Unit) { detectTapGestures(onTap = { dismissKeyboard() }) },
         ) {
             com.valortube.android.ui.components.GlassBackdrop(
-                artUrl = playerState.current?.thumbnail,
                 dimProvider = { if (hasPlayer) sheet.progress.value else 0f },
                 paused = sheet.fullscreen,
                 modifier = Modifier.fillMaxSize(),
@@ -336,44 +386,82 @@ fun CarBoxApp(
                 Modifier.fillMaxSize()
                     .padding(bottom = if (hasPlayer && !sheet.fullscreen) playerBarH + 12.dp else 0.dp),
             ) {
-                CarSidebar(
-                    dest = dest,
-                    ultraShort = ultraShort,
-                    accountName = account?.name,
-                    accountAvatar = account?.avatar,
-                    onSelect = { d ->
-                        val sameTopTab = (d is CarDest.Home && dest is CarDest.Home) ||
-                            (d is CarDest.Subs && dest is CarDest.Subs) ||
-                            (d is CarDest.You && dest is CarDest.You)
-                        if (sameTopTab) {
-                            when (d) {
-                                CarDest.Home -> reselect.tryEmit(HomeRoute)
-                                CarDest.Subs -> reselect.tryEmit(SubscriptionsRoute)
-                                CarDest.You -> reselect.tryEmit(LibraryRoute)
-                                else -> Unit
+                AnimatedVisibility(
+                    visible = !sidebarCollapsed,
+                    enter = expandHorizontally(tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(150)),
+                    exit = shrinkHorizontally(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(120)),
+                ) {
+                    CarSidebar(
+                        dest = dest,
+                        ultraShort = ultraShort,
+                        accountName = account?.name,
+                        accountAvatar = account?.avatar,
+                        onSelect = { d ->
+                            dismissKeyboard()
+                            val sameTopTab = (d is CarDest.Home && dest is CarDest.Home) ||
+                                (d is CarDest.Subs && dest is CarDest.Subs) ||
+                                (d is CarDest.You && dest is CarDest.You)
+                            if (sameTopTab) {
+                                when (d) {
+                                    CarDest.Home -> reselect.tryEmit(HomeRoute)
+                                    CarDest.Subs -> reselect.tryEmit(SubscriptionsRoute)
+                                    CarDest.You -> reselect.tryEmit(LibraryRoute)
+                                    else -> Unit
+                                }
+                            } else if (d is CarDest.Search) {
+                                carSearchEditing = carQuery.text.isBlank()
+                                nav(CarDest.Search(carQuery.text.ifBlank { null }))
+                            } else {
+                                nav(d)
                             }
-                        } else {
-                            nav(if (d is CarDest.Search) CarDest.Search(carQuery.ifBlank { null }) else d)
-                        }
-                    },
-                    onAccount = { nav(CarDest.Account) },
-                )
+                        },
+                        onAccount = { dismissKeyboard(); nav(CarDest.Account) },
+                    )
+                }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     CarTopBar(
                         canBack = backStack.isNotEmpty() || dest != CarDest.Home,
+                        sidebarCollapsed = sidebarCollapsed,
+                        onToggleSidebar = {
+                            dismissKeyboard()
+                            sidebarCollapsed = !sidebarCollapsed
+                        },
                         query = carQuery,
-                        onQueryChange = { carQuery = it },
-                        onSubmitSearch = { if (carQuery.isNotBlank()) nav(CarDest.Search(carQuery)) },
-                        onSearchFocus = { if (dest !is CarDest.Search) nav(CarDest.Search(carQuery.ifBlank { null })) },
+                        isEditing = carSearchEditing,
+                        onQueryChange = { next ->
+                            val textChanged = next.text != carQuery.text
+                            carQuery = next
+                            if (textChanged) {
+                                carSearchEditing = true
+                                if (dest !is CarDest.Search) nav(CarDest.Search(null))
+                            }
+                        },
+                        onClearQuery = {
+                            carQuery = TextFieldValue("")
+                            carSearchEditing = true
+                            if (dest !is CarDest.Search) nav(CarDest.Search(null))
+                        },
+                        onSubmitSearch = {
+                            if (carQuery.text.isNotBlank()) {
+                                carSearchEditing = false
+                                carSearchSubmitToken++
+                                dismissKeyboard()
+                                if (dest !is CarDest.Search) nav(CarDest.Search(carQuery.text))
+                            }
+                        },
+                        onSearchFocus = {
+                            carSearchEditing = true
+                            if (dest !is CarDest.Search) nav(CarDest.Search(null))
+                        },
                         onVoiceSearch = {
                             runCatching {
                                 voiceLauncher.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Search YouTube")
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Search")
                                 })
                             }
                         },
-                        onBack = { pop() },
+                        onBack = { dismissKeyboard(); pop() },
                     )
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         saveableHolder.SaveableStateProvider(dest.stateKey()) {
@@ -382,9 +470,21 @@ fun CarBoxApp(
                             CarDest.Subs -> SubscriptionsScreen()
                             CarDest.You -> LibraryScreen()
                             is CarDest.Search -> SearchScreen(
-                                initial = d.query ?: carQuery.ifBlank { null },
-                                externalQuery = carQuery,
+                                initial = d.query ?: carQuery.text.ifBlank { null },
+                                externalQuery = carQuery.text,
                                 hideSearchField = true,
+                                externalEditing = carSearchEditing,
+                                externalSubmitToken = carSearchSubmitToken,
+                                onExternalQueryChange = { q, fillOnly ->
+                                    if (fillOnly) {
+                                        carQuery = TextFieldValue("$q ", TextRange(q.length + 1))
+                                        carSearchEditing = true
+                                    } else {
+                                        carQuery = TextFieldValue(q, TextRange(q.length))
+                                        carSearchEditing = false
+                                    }
+                                },
+                                onExternalEditingChange = { carSearchEditing = it },
                             )
                             is CarDest.Settings -> SettingsScreen(d.category)
                             is CarDest.Channel -> ChannelScreen(d.url, d.name)
@@ -564,18 +664,33 @@ private fun CarLogoMark() {
 @Composable
 private fun CarTopBar(
     canBack: Boolean,
-    query: String,
-    onQueryChange: (String) -> Unit,
+    sidebarCollapsed: Boolean,
+    onToggleSidebar: () -> Unit,
+    query: TextFieldValue,
+    isEditing: Boolean,
+    onQueryChange: (TextFieldValue) -> Unit,
+    onClearQuery: () -> Unit,
     onSubmitSearch: () -> Unit,
     onSearchFocus: () -> Unit,
     onVoiceSearch: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val keyboard = LocalSoftwareKeyboardController.current
     Row(
         Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        IconButton(
+            onClick = onToggleSidebar,
+            modifier = Modifier.size(56.dp),
+        ) {
+            Icon(
+                if (sidebarCollapsed) Icons.Rounded.Menu else Icons.AutoMirrored.Rounded.MenuOpen,
+                contentDescription = if (sidebarCollapsed) "Expand sidebar" else "Collapse sidebar",
+                Modifier.size(28.dp),
+            )
+        }
         IconButton(
             onClick = onBack,
             enabled = canBack,
@@ -585,39 +700,53 @@ private fun CarTopBar(
         }
         // The one search field (ytm-rs YtmSearchPill pattern): editable,
         // drives the Search destination below via the shared query state.
-        val fieldFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
         Row(
             Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(28.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
                 // Tapping anywhere on the pill focuses the field (an empty
                 // BasicTextField alone only captures taps on its text).
-                .clickable { runCatching { fieldFocus.requestFocus() } }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    onSearchFocus()
+                    runCatching { fieldFocus.requestFocus() }
+                    keyboard?.show()
+                }
                 .padding(start = 22.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.Search, contentDescription = "Search", Modifier.size(26.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(14.dp))
-            androidx.compose.foundation.text.BasicTextField(
+            BasicTextField(
                 value = query,
-                onValueChange = onQueryChange,
+                onValueChange = { next ->
+                    if (!isEditing) return@BasicTextField
+                    onQueryChange(next)
+                },
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmitSearch() }),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                 modifier = Modifier.weight(1f).focusRequester(fieldFocus).onFocusChanged { if (it.isFocused) onSearchFocus() },
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text("Search YouTube", fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (query.text.isEmpty()) {
+                            Text("Search", fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
                     }
                 },
             )
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(56.dp)) {
+            if (query.text.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        onClearQuery()
+                        runCatching { fieldFocus.requestFocus() }
+                        keyboard?.show()
+                    },
+                    modifier = Modifier.size(56.dp),
+                ) {
                     Icon(Icons.Filled.Close, contentDescription = "Clear", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

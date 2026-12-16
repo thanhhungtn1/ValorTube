@@ -25,6 +25,44 @@ anything else** — always, not just when grep/read would be slow:
   (needs Rust 1.92+, libmpv per the README). CI builds with `--locked`;
   keep `Cargo.lock` in the PR if dependencies changed.
 
+## Android skills — load them, don't improvise
+
+The installed skills in `~/.config/opencode/skills` (see `<available_skills>`)
+are the source of truth for current Android APIs, build config and Play rules.
+Load the matching one with the `skill` tool **before the first edit** of a task,
+not after a build fails — a skill read late is a rewrite.
+
+- Load eagerly and follow it; if two overlap, load both. Open only the
+  `references/` files its `SKILL.md` points at, not the whole folder.
+- Stale assumptions are the usual cause of "it compiles but is wrong": read the
+  real versions from `Android/StreamTube-Android/gradle/libs.versions.toml`
+  and `app/build.gradle.kts` (API 36, minSdk 26) instead of memory, and take
+  API/Play requirements from the skill.
+- A skill is guidance, not proof. Still build and check per this file
+  (`build-rust.ps1`, `assembleRelease`, unit tests, device smoke test).
+- Do not load unrelated ones (Wear, XR/glasses, inking, credential-*, ML Kit,
+  LiteRT, Play Billing) unless the task is actually about them.
+
+Paths below are relative to
+`Android/StreamTube-Android/app/src/main/java/com/valortube/android/`.
+
+| You are touching | Load first |
+| --- | --- |
+| Playback, ExoPlayer/Media3, Cast (`player/`) | `media3-cast-integration` |
+| Compose UI, state, lists, animations (`ui/`) | `jetpack-compose-performance` |
+| TV focus, D-pad, carousels, 10-foot layout (`ui/tv/`) | `leanback-to-compose-tv-migration` (Compose TV patterns), `adaptive` |
+| Car boxes (`ui/car/`, `hardware.type.automotive`) | `android-for-cars-parked-apps` |
+| Insets, system bars, foldables, large screens | `edge-to-edge`, `adaptive` |
+| Manifest components, intents, deep links, `exported` | `android-intent-security` |
+| Runtime/custom permissions, services, providers | `android-permissions-security` |
+| Rust↔Kotlin boundary (`jniLibs/`, `uniffi/` bindings, `data/core/RustCore.kt`) | `android-jni-security` |
+| Jank, lag, slow startup, ANR reports | `jetpack-compose-performance`, then `android-profiler` / `anr-audit-and-fix` |
+| APK size, R8/keep rules, release build config | `r8-analyzer` |
+| Adding or extending Robolectric/Compose tests | `testing-setup` |
+| Play policy, data safety, permissions hygiene | `play-policy-insights` |
+| Device/emulator, install, screenshot, layout dump, SDK packages | `android-cli` |
+| Moving to AGP 9, or Navigation 3 / predictive back | `agp-9-upgrade`, `navigation-3`, `navigation-event` |
+
 ## Android (Kotlin + Rust core)
 
 - **Build the Rust core first.** The APK needs `jniLibs/*.so` and the

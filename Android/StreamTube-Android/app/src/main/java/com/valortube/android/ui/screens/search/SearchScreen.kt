@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,11 +46,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +64,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
@@ -67,8 +73,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -79,6 +87,7 @@ import com.valortube.android.data.model.ChannelItem
 import com.valortube.android.data.model.ContentItem
 import com.valortube.android.data.model.PlaylistItem
 import com.valortube.android.data.model.VideoItem
+import com.valortube.android.ui.AppActions
 import com.valortube.android.ui.ListState
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
@@ -107,7 +116,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Where a submitted search looks (ytm-rs scope chips, adapted). */
@@ -229,31 +237,61 @@ class SearchViewModel(private val c: AppContainer) : ViewModel() {
 }
 
 @Composable
-fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchField: Boolean = false) {
+fun SearchScreen(
+    initial: String?,
+    externalQuery: String? = null,
+    hideSearchField: Boolean = false,
+    externalEditing: Boolean? = null,
+    externalSubmitToken: Int = 0,
+    onExternalQueryChange: ((query: String, fillOnly: Boolean) -> Unit)? = null,
+    onExternalEditingChange: ((Boolean) -> Unit)? = null,
+) {
     val c = LocalContainer.current
     val actions = LocalActions.current
     val vm: SearchViewModel = viewModel { SearchViewModel(c) }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var field by remember { mutableStateOf(TextFieldValue(initial.orEmpty(), TextRange(initial.orEmpty().length))) }
-    var editing by remember { mutableStateOf(initial.isNullOrBlank()) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial.orEmpty(), TextRange(initial.orEmpty().length)))
+    }
+    var editing by remember { mutableStateOf(externalEditing ?: initial.isNullOrBlank()) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     val submitted by vm.submitted.collectAsState()
 
+    val dismissKeyboard = remember(focusManager, keyboard) {
+        {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            Unit
+        }
+    }
+
     LaunchedEffect(Unit) {
-        if (!initial.isNullOrBlank() && submitted == null) vm.submit(initial)
+        if (!initial.isNullOrBlank()) {
+            vm.input.value = initial
+            if (submitted == null && !editing) vm.submit(initial)
+        }
         if (editing && !hideSearchField) runCatching { focus.requestFocus() }
     }
 
     fun go(q: String) {
-        if (q.isBlank()) return
-        if (actions.handleLink(q.trim())) return
-        field = TextFieldValue(q, TextRange(q.length))
+        val trimmed = q.trim()
+        if (trimmed.isEmpty()) return
+        if (actions.handleLink(trimmed)) {
+            dismissKeyboard()
+            return
+        }
+        // Flip editing = false BEFORE clearFocus() so any synchronous/queued IME
+        // finishComposingText() -> onValueChange callback during blur is ignored
+        // and cannot revert the field or keep Suggestions open (fixes double-tap).
         editing = false
-        focusManager.clearFocus()
-        keyboard?.hide()
-        vm.submit(q)
+        field = TextFieldValue(trimmed, TextRange(trimmed.length))
+        vm.input.value = trimmed
+        onExternalQueryChange?.invoke(trimmed, false)
+        onExternalEditingChange?.invoke(false)
+        dismissKeyboard()
+        vm.submit(trimmed)
     }
 
     val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -264,7 +302,8 @@ fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchFiel
     }
 
     // Car shell (ytm-rs pattern): the top-bar pill owns the query and this
-    // screen's own field is hidden; typing there drives suggestions/search.
+    // screen's own field is hidden; typing there drives live suggestions
+    // while keeping the field focused until the user picks/submits or taps away.
     LaunchedEffect(externalQuery) {
         if (externalQuery == null || !hideSearchField) return@LaunchedEffect
         if (externalQuery != field.text) {
@@ -273,26 +312,51 @@ fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchFiel
         }
         if (externalQuery.isBlank()) {
             editing = true
-            return@LaunchedEffect
+            onExternalEditingChange?.invoke(true)
         }
-        delay(500)
-        if (externalQuery.trim() != vm.submitted.value) go(externalQuery)
+    }
+    LaunchedEffect(externalEditing) {
+        if (externalEditing != null && hideSearchField) {
+            editing = externalEditing
+        }
+    }
+    LaunchedEffect(externalSubmitToken) {
+        if (externalSubmitToken > 0 && hideSearchField) {
+            val q = externalQuery.orEmpty().trim()
+            if (q.isNotEmpty() && (q != vm.submitted.value || editing)) {
+                go(q)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         if (!hideSearchField) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            IconButton(onClick = { dismissKeyboard(); actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Row(
                 Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        editing = true
+                        runCatching { focus.requestFocus() }
+                        keyboard?.show()
+                    }
                     .padding(start = 20.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
                     value = field,
-                    onValueChange = { field = it; vm.input.value = it.text; editing = true },
+                    onValueChange = { next ->
+                        // Ignore blur / finishComposingText() callbacks after go() set editing = false.
+                        if (!editing) return@BasicTextField
+                        val textChanged = next.text != field.text
+                        field = next
+                        if (textChanged) {
+                            vm.input.value = next.text
+                            editing = true
+                        }
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -301,7 +365,7 @@ fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchFiel
                     modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused) editing = true },
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (field.text.isEmpty()) Text("Search or paste a YouTube link", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            if (field.text.isEmpty()) Text("Search", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             inner()
                         }
                     },
@@ -311,7 +375,7 @@ fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchFiel
                         runCatching {
                             voiceLauncher.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Search YouTube")
+                                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Search")
                             })
                         }
                     },
@@ -319,17 +383,39 @@ fun SearchScreen(initial: String?, externalQuery: String? = null, hideSearchFiel
                 ) {
                     Icon(Icons.Outlined.Mic, "Voice search", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (field.text.isNotEmpty()) IconButton(onClick = { field = TextFieldValue(""); vm.input.value = ""; editing = true; focus.requestFocus() }) {
+                if (field.text.isNotEmpty()) IconButton(onClick = {
+                    editing = true
+                    field = TextFieldValue("")
+                    vm.input.value = ""
+                    runCatching { focus.requestFocus() }
+                    keyboard?.show()
+                }) {
                     Icon(Icons.Filled.Close, "Clear", Modifier.size(20.dp))
                 }
             }
         }
         }
-        AnimatedContent(editing || submitted == null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "search") { showSuggestions ->
-            if (showSuggestions) {
-                Suggestions(vm, field.text, onPick = { go(it) }, onFill = { field = TextFieldValue("$it ", TextRange(it.length + 1)); vm.input.value = it }, onDelete = { confirmDelete = it })
-            } else {
-                Results(vm) { go(it) }
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures(onTap = { dismissKeyboard() }) },
+        ) {
+            AnimatedContent(editing || submitted == null, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "search") { showSuggestions ->
+                if (showSuggestions) {
+                    Suggestions(
+                        vm,
+                        field.text,
+                        onPick = { go(it) },
+                        onFill = {
+                            editing = true
+                            field = TextFieldValue("$it ", TextRange(it.length + 1))
+                            vm.input.value = it
+                            onExternalQueryChange?.invoke(it, true)
+                        },
+                        onDelete = { confirmDelete = it },
+                    )
+                } else {
+                    Results(vm, onDismissKeyboard = dismissKeyboard) { go(it) }
+                }
             }
         }
     }
@@ -353,7 +439,7 @@ private fun Suggestions(vm: SearchViewModel, text: String, onPick: (String) -> U
     val rest = suggestions.filter { s -> matchingHistory.none { it.equals(s, true) } }
     LazyColumn(Modifier.fillMaxSize()) {
         if (text.isBlank() && matchingHistory.isNotEmpty()) {
-            item(key = "recent-header") {
+            item(key = "recent-header", contentType = "recent-header") {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -364,23 +450,27 @@ private fun Suggestions(vm: SearchViewModel, text: String, onPick: (String) -> U
                 }
             }
         }
-        items(matchingHistory, key = { "h$it" }) { q -> SuggestionRow(Icons.Outlined.History, q, text, { onPick(q) }, { onFill(q) }, { onDelete(q) }) }
-        if (text.isNotBlank()) items(rest, key = { "s$it" }) { q -> SuggestionRow(Icons.Outlined.Search, q, text, { onPick(q) }, { onFill(q) }, null) }
+        items(matchingHistory, key = { "h$it" }, contentType = { "history" }) { q -> SuggestionRow(Icons.Outlined.History, q, text, { onPick(q) }, { onFill(q) }, { onDelete(q) }) }
+        if (text.isNotBlank()) items(rest, key = { "s$it" }, contentType = { "suggestion" }) { q -> SuggestionRow(Icons.Outlined.Search, q, text, { onPick(q) }, { onFill(q) }, null) }
     }
 }
 
 @Composable
 private fun SuggestionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, q: String, typed: String, onClick: () -> Unit, onFill: () -> Unit, onLongClick: (() -> Unit)?) {
+    val isCar = LocalFormFactor.current == FormFactor.CarBox
     Row(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        Modifier.fillMaxWidth()
+            .heightIn(min = if (isCar) 58.dp else 48.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = if (isCar) 24.dp else 16.dp, end = if (isCar) 12.dp else 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             icon, null,
             tint = if (icon == Icons.Outlined.History) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(if (isCar) 26.dp else 22.dp),
         )
-        Spacer(Modifier.width(20.dp))
+        Spacer(Modifier.width(if (isCar) 22.dp else 20.dp))
         val label = buildAnnotatedString {
             val t = typed.trim()
             if (t.isNotEmpty() && q.startsWith(t, ignoreCase = true)) {
@@ -388,21 +478,28 @@ private fun SuggestionRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(q.substring(t.length)) }
             } else append(q)
         }
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 2)
+        Text(
+            label,
+            style = if (isCar) MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp) else MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+        )
         if (onLongClick != null) {
             // History rows carry a visible remove affordance (ytm-rs pattern);
             // the tap still goes through SearchScreen's confirm dialog.
-            IconButton(onClick = onLongClick, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Filled.Close, "Remove recent search", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onLongClick, modifier = Modifier.size(if (isCar) 56.dp else 44.dp)) {
+                Icon(Icons.Filled.Close, "Remove recent search", Modifier.size(if (isCar) 22.dp else 18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            IconButton(onClick = onFill) { Icon(Icons.AutoMirrored.Outlined.CallMade, "Use", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton(onClick = onFill, modifier = Modifier.size(if (isCar) 56.dp else 44.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.CallMade, "Use", Modifier.size(if (isCar) 24.dp else 20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
-private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
+private fun Results(vm: SearchViewModel, onDismissKeyboard: () -> Unit, onRedoSearch: (String) -> Unit) {
     val state by vm.results.collectAsState()
     val filter by vm.filter.collectAsState()
     val filters by vm.filters.collectAsState()
@@ -418,10 +515,44 @@ private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
     listState.OnNearEnd { vm.loadMore() }
     val wideSearch = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
     val items = remember(state.items, cf) { cf?.apply(state.items, allowShorts = true) ?: state.items }
+    val baseActions = LocalActions.current
+    val resultActions = remember(baseActions, onDismissKeyboard) {
+        object : AppActions by baseActions {
+            override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) {
+                onDismissKeyboard()
+                baseActions.playVideo(video, queue, queueTitle, startMs)
+            }
+            override fun playOffline(video: VideoItem, uri: android.net.Uri) {
+                onDismissKeyboard()
+                baseActions.playOffline(video, uri)
+            }
+            override fun openShort(video: VideoItem, list: List<VideoItem>) {
+                onDismissKeyboard()
+                baseActions.openShort(video, list)
+            }
+            override fun openChannel(url: String, name: String?) {
+                onDismissKeyboard()
+                baseActions.openChannel(url, name)
+            }
+            override fun openPlaylist(url: String) {
+                onDismissKeyboard()
+                baseActions.openPlaylist(url)
+            }
+            override fun openLocalPlaylist(id: Long) {
+                onDismissKeyboard()
+                baseActions.openLocalPlaylist(id)
+            }
+            override fun showVideoMenu(video: VideoItem, playlistId: Long?, fromHistory: Boolean) {
+                onDismissKeyboard()
+                baseActions.showVideoMenu(video, playlistId, fromHistory)
+            }
+        }
+    }
     if (sheet) FiltersSheet(filters, onDismiss = { sheet = false }) { vm.setFilters(it); sheet = false }
+    CompositionLocalProvider(LocalActions provides resultActions) {
     Column(Modifier.fillMaxSize()) {
         if (signedIn) {
-            ChipRow(SearchScope.entries.map { it.label }, scope.ordinal, { vm.setScope(SearchScope.entries[it]) }, contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 8.dp))
+            ChipRow(SearchScope.entries.map { it.label }, scope.ordinal, { onDismissKeyboard(); vm.setScope(SearchScope.entries[it]) }, contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 8.dp))
         }
         if (scope == SearchScope.Library) {
             if (scoped.isEmpty()) {
@@ -440,8 +571,8 @@ private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
             }
         } else {
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterButton(filters.activeCount) { sheet = true }
-            ChipRow(SearchFilter.entries.map { it.label }, filter.ordinal, { vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
+            FilterButton(filters.activeCount) { onDismissKeyboard(); sheet = true }
+            ChipRow(SearchFilter.entries.map { it.label }, filter.ordinal, { onDismissKeyboard(); vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
         }
         if (showingFor != null) {
             Text("Showing results for \"${showingFor}\"", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -449,7 +580,7 @@ private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
             Text(
                 "Did you mean: $didYouMean",
                 style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.clickable { onRedoSearch(didYouMean!!) }.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.clickable { onDismissKeyboard(); onRedoSearch(didYouMean!!) }.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
         when {
@@ -488,17 +619,17 @@ private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
                             if (wideSearch) VideoRow(v, Modifier.animateItem(), progress = progress[v.id] ?: 0f, queue = null)
                             else VideoCard(v, Modifier.animateItem(), progress = progress[v.id] ?: 0f, queue = null)
                         }
-                        item(key = "all-videos") { TextButton(onClick = { vm.setFilter(SearchFilter.Videos) }) { Text("Show all videos") } }
+                        item(key = "all-videos") { TextButton(onClick = { onDismissKeyboard(); vm.setFilter(SearchFilter.Videos) }) { Text("Show all videos") } }
                     }
                     if (channels.isNotEmpty()) {
                         item(key = "sec-channels") { Text("Channels", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
                         items(channels, key = { it.key }) { ChannelRow(it) }
-                        item(key = "all-channels") { TextButton(onClick = { vm.setFilter(SearchFilter.Channels) }) { Text("Show all channels") } }
+                        item(key = "all-channels") { TextButton(onClick = { onDismissKeyboard(); vm.setFilter(SearchFilter.Channels) }) { Text("Show all channels") } }
                     }
                     if (playlists.isNotEmpty()) {
                         item(key = "sec-playlists") { Text("Playlists", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
                         items(playlists, key = { it.key }) { PlaylistRow(it) }
-                        item(key = "all-playlists") { TextButton(onClick = { vm.setFilter(SearchFilter.Playlists) }) { Text("Show all playlists") } }
+                        item(key = "all-playlists") { TextButton(onClick = { onDismissKeyboard(); vm.setFilter(SearchFilter.Playlists) }) { Text("Show all playlists") } }
                     }
                 } else {
                     items(rest, key = { it.key }) { item ->
@@ -516,6 +647,7 @@ private fun Results(vm: SearchViewModel, onRedoSearch: (String) -> Unit) {
             }
         }
         }
+    }
     }
 }
 

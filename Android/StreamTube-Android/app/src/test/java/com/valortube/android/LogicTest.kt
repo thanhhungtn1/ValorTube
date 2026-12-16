@@ -24,6 +24,7 @@ import androidx.compose.runtime.snapshotFlow
 import com.valortube.android.ui.detectFormFactor
 import com.valortube.android.ui.screens.library.dayLabel
 import com.valortube.android.ui.screens.watch.SheetProgress
+import com.valortube.android.ui.tv.TvFocusMemory
 import com.valortube.android.ui.tv.appendUniqueVideos
 import com.valortube.android.ui.tv.splitIntoShelves
 import com.valortube.android.ui.tv.tvQualityLabel
@@ -236,6 +237,24 @@ class LogicTest {
         assertEquals(14, shelves[0].videos.size)
         assertEquals("Popular in Music", shelves[1].title)
         assertEquals(6, shelves[1].videos.size)
+    }
+
+    @Test fun tvEdgeLeftGuardBlocksRepeatAndFastTaps() {
+        val memory = TvFocusMemory()
+        // Initial deliberate edge Left opens sidebar.
+        assertFalse(memory.shouldBlockEdgeLeft(repeatCount = 0, eventTimeMs = 1_000L))
+
+        // Held Left repeat (repeatCount > 0) is always blocked.
+        assertTrue(memory.shouldBlockEdgeLeft(repeatCount = 1, eventTimeMs = 1_500L))
+        assertTrue(memory.shouldBlockEdgeLeft(repeatCount = 4, eventTimeMs = 1_800L))
+
+        // Fast Left step right before hitting index 0 is blocked within cooldownMs (220ms).
+        memory.recordLeftStep(2_000L)
+        assertTrue(memory.shouldBlockEdgeLeft(repeatCount = 0, eventTimeMs = 2_080L))
+        assertTrue(memory.shouldBlockEdgeLeft(repeatCount = 0, eventTimeMs = 2_250L))
+
+        // Deliberate Left press after pausing > 220ms is allowed to open the sidebar.
+        assertFalse(memory.shouldBlockEdgeLeft(repeatCount = 0, eventTimeMs = 2_600L))
     }
 
     @Test fun sheetProgressClampsOvershoot() = runBlocking {

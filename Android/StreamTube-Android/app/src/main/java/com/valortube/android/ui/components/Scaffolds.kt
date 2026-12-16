@@ -113,7 +113,7 @@ fun HideOnScrollScaffold(
                 .offset { IntOffset(0, offset.roundToInt()) }
                 .onSizeChanged { headerHeight = it.height }
                 // Glass header (ytm-rs style): translucent surface over the
-                // artwork backdrop, hairline divider at its bottom edge.
+                // ambient backdrop, hairline divider at its bottom edge.
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
         ) {
             header()
@@ -205,7 +205,7 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(12.dp))
-                Text("Search YouTube", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Search", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

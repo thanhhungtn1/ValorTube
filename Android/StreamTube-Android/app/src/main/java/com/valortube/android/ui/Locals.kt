@@ -42,6 +42,9 @@ val LocalHideMainTopBar = staticCompositionLocalOf { false }
 /** Active device shell form factor (Phone, Tv, or CarBox). */
 val LocalFormFactor = staticCompositionLocalOf { FormFactor.Phone }
 
+/** Ambient glow and accent colors extracted from the currently playing video's artwork. */
+val LocalAmbientColors = androidx.compose.runtime.compositionLocalOf { com.valortube.android.ui.components.ArtworkColors() }
+
 /** Runs [action] when the user taps the bottom-bar tab of [route] while already on it. */
 @androidx.compose.runtime.Composable
 fun OnTabReselect(route: Any, action: suspend () -> Unit) {

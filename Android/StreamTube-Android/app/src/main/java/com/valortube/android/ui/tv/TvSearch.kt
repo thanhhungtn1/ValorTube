@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -346,7 +347,8 @@ fun TvSearch(
 fun TvChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
-        modifier.onFocusChanged { focused = it.isFocused }
+        modifier
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clip(RoundedCornerShape(20.dp))
             .background(
                 when {
@@ -355,10 +357,10 @@ fun TvChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCl
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 },
             )
-            .focusable()
             .tvActivateOnCenter(onClick)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .focusable()
+            .focusProperties { canFocus = false }
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -368,6 +370,7 @@ fun TvChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCl
                 selected -> MaterialTheme.colorScheme.onPrimaryContainer
                 else -> MaterialTheme.colorScheme.onSurface
             },
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
         )
     }
 }

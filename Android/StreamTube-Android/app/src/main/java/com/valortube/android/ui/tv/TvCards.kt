@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -189,6 +190,7 @@ fun TvCard(
             // focusable never grants (verified on Sabrina — the same
             // request in front of an explicit focusable() grants).
             .focusable()
+            .focusProperties { canFocus = false }
             .tvActivateOnCenter(onClick)
             .clickable(onClick = onClick),
     ) {
@@ -278,6 +280,7 @@ fun TvShortCard(
             .padding(4.dp)
             .focusRequester(focusRequester)
             .focusable()
+            .focusProperties { canFocus = false }
             .tvActivateOnCenter(onClick)
             .clickable(onClick = onClick),
     ) {
@@ -316,12 +319,13 @@ fun TvChannelCircle(
             .width(112.dp)
             .tvFocusZoom(1.08f) { focused = it }
             .clip(RoundedCornerShape(16.dp))
+            .padding(6.dp)
             // Explicit focusable before clickable (TvCard pattern): a requester
             // in the passed modifier only grants in front of it.
             .focusable()
+            .focusProperties { canFocus = false }
             .tvActivateOnCenter(onClick)
-            .clickable(onClick = onClick)
-            .padding(6.dp),
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AsyncImage(
@@ -426,6 +430,8 @@ fun TvShelf(
     if (videos.isEmpty()) return
     val rowFocus = remember { FocusRequester() }
     val rowState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val memory = LocalTvFocusMemory.current
     val focuserMap = remember { mutableMapOf<String, FocusRequester>() }
     val focusers = videos.mapIndexed { idx, v ->
         if (idx == 0 && firstItemFocusRequester != null) firstItemFocusRequester
@@ -462,7 +468,29 @@ fun TvShelf(
                             onLoadMore()
                         }
                     }
-                    .tvRowLeftRight(focusers.getOrNull(index - 1), focusers.getOrNull(index + 1))
+                    .tvRowLeftRight(
+                        prev = focusers.getOrNull(index - 1),
+                        next = focusers.getOrNull(index + 1),
+                        memory = memory,
+                        onUnattachedPrev = if (index > 0) {
+                            {
+                                scope.launch {
+                                    rowState.scrollToItem(index - 1)
+                                    delay(16)
+                                    runCatching { focusers[index - 1].requestFocus() }
+                                }
+                            }
+                        } else null,
+                        onUnattachedNext = if (index < videos.lastIndex) {
+                            {
+                                scope.launch {
+                                    rowState.scrollToItem(index + 1)
+                                    delay(16)
+                                    runCatching { focusers[index + 1].requestFocus() }
+                                }
+                            }
+                        } else null,
+                    )
                 card(video, itemModifier, if (index == 0) "$shelfKey:first" else null) {
                     onClick(video)
                 }

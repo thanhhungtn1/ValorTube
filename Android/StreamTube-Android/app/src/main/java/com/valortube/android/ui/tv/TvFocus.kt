@@ -30,6 +30,30 @@ import androidx.compose.ui.input.key.type
 class TvFocusMemory {
     val requesters = mutableMapOf<String, FocusRequester>()
     var lastKey: String? = null
+    var lastLeftStepTimeMs: Long = 0L
+
+    fun recordLeftStep(eventTimeMs: Long) {
+        if (eventTimeMs > 0L) lastLeftStepTimeMs = eventTimeMs
+    }
+
+    /**
+     * Blocks accidentally opening the sidebar while holding Left (key repeat)
+     * or fast-tapping Left right as focus hits index 0 of a horizontal row.
+     */
+    fun shouldBlockEdgeLeft(repeatCount: Int, eventTimeMs: Long, cooldownMs: Long = 220L): Boolean {
+        if (repeatCount > 0) {
+            if (eventTimeMs > 0L) lastLeftStepTimeMs = eventTimeMs
+            return true
+        }
+        if (eventTimeMs > 0L && lastLeftStepTimeMs > 0L) {
+            val delta = eventTimeMs - lastLeftStepTimeMs
+            if (delta in 0L..cooldownMs) {
+                lastLeftStepTimeMs = eventTimeMs
+                return true
+            }
+        }
+        return false
+    }
 
     fun request(key: String?): Boolean {
         if (key == null) return false
@@ -107,11 +131,33 @@ fun Modifier.tvActivateOnCenter(onClick: () -> Unit): Modifier = onPreviewKeyEve
  * requester is unattached (scrolled out of a LazyRow) returns false from
  * [FocusRequester.requestFocus] and also falls through.
  */
-fun Modifier.tvRowLeftRight(prev: FocusRequester?, next: FocusRequester?): Modifier = onPreviewKeyEvent { e ->
+fun Modifier.tvRowLeftRight(
+    prev: FocusRequester?,
+    next: FocusRequester?,
+    memory: TvFocusMemory? = null,
+    onUnattachedPrev: (() -> Unit)? = null,
+    onUnattachedNext: (() -> Unit)? = null,
+): Modifier = onPreviewKeyEvent { e ->
     if (e.type != KeyEventType.KeyDown) false
     else when (e.key) {
-        Key.DirectionLeft -> prev?.requestFocus() ?: false
-        Key.DirectionRight -> next?.requestFocus() ?: false
+        Key.DirectionLeft -> if (prev != null) {
+            memory?.recordLeftStep(e.nativeKeyEvent.eventTime)
+            if (!runCatching { prev.requestFocus() }.getOrDefault(false)) {
+                onUnattachedPrev?.invoke()
+            }
+            // Never allow Left to escape to TvApp's sidebar opener while index > 0.
+            true
+        } else {
+            val repeat = e.nativeKeyEvent.repeatCount
+            val eventTime = e.nativeKeyEvent.eventTime
+            memory?.shouldBlockEdgeLeft(repeat, eventTime) ?: (repeat > 0)
+        }
+        Key.DirectionRight -> if (next != null) {
+            if (!runCatching { next.requestFocus() }.getOrDefault(false)) {
+                onUnattachedNext?.invoke()
+            }
+            true
+        } else false
         else -> false
     }
 }

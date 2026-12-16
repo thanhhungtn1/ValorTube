@@ -357,6 +357,9 @@ fun TvApp(
                     // Bottom-up so horizontal shelves/chips/search consume Left first;
                     // only open the drawer when focus hits the left edge of browse.
                     if (event.key == Key.DirectionLeft && watchVideo == null && !drawerOpen && !exitDialogOpen && route !is TvDestination.Shorts) {
+                        if (memory.shouldBlockEdgeLeft(event.nativeKeyEvent.repeatCount, event.nativeKeyEvent.eventTime)) {
+                            return@onKeyEvent true
+                        }
                         drawerRestore = true
                         drawerOpen = true
                         true
@@ -757,10 +760,11 @@ private fun TvExitConfirmDialog(
 ) {
     val exitFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
+    var exitFocused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(50)
-        repeat(6) {
-            if (runCatching { exitFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        repeat(10) {
+            if (exitFocused) return@LaunchedEffect
+            runCatching { exitFocus.requestFocus() }
             delay(40)
         }
     }
@@ -787,7 +791,6 @@ private fun TvExitConfirmDialog(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End),
             ) {
-                var exitFocused by remember { mutableStateOf(false) }
                 Box(
                     Modifier
                         .focusRequester(exitFocus)
@@ -809,16 +812,17 @@ private fun TvExitConfirmDialog(
                         .clip(RoundedCornerShape(24.dp))
                         .background(if (exitFocused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceVariant)
                         .border(if (exitFocused) 2.dp else 0.dp, Color.White, RoundedCornerShape(24.dp))
-                        .focusable()
                         .tvActivateOnCenter(onConfirm)
-                        .clickable(onClick = onConfirm)
-                        .padding(horizontal = 22.dp, vertical = 11.dp),
+                        .focusable()
+                        .focusProperties { canFocus = false }
+                        .clickable(onClick = onConfirm),
                 ) {
                     Text(
                         "Exit",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (exitFocused) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
                     )
                 }
 
@@ -844,16 +848,17 @@ private fun TvExitConfirmDialog(
                         .clip(RoundedCornerShape(24.dp))
                         .background(if (cancelFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                         .border(if (cancelFocused) 2.dp else 0.dp, Color.White, RoundedCornerShape(24.dp))
-                        .focusable()
                         .tvActivateOnCenter(onDismiss)
-                        .clickable(onClick = onDismiss)
-                        .padding(horizontal = 22.dp, vertical = 11.dp),
+                        .focusable()
+                        .focusProperties { canFocus = false }
+                        .clickable(onClick = onDismiss),
                 ) {
                     Text(
                         "Cancel",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (cancelFocused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
                     )
                 }
             }

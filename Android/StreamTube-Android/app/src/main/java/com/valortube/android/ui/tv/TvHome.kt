@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -51,6 +52,7 @@ import com.valortube.android.ui.screens.home.HomeViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -749,7 +751,11 @@ fun TvHome(
                             selected = def.label == chipLabel,
                             modifier = Modifier
                                 .focusRequester(chipFocusers[index])
-                                .tvRowLeftRight(chipFocusers.getOrNull(index - 1), chipFocusers.getOrNull(index + 1)),
+                                .tvRowLeftRight(
+                                    prev = chipFocusers.getOrNull(index - 1),
+                                    next = chipFocusers.getOrNull(index + 1),
+                                    memory = memory,
+                                ),
                         ) { chipLabel = def.label }
                     }
                 }
@@ -794,17 +800,40 @@ fun TvHome(
                 item(key = "channels") {
                     Column {
                         Text("Your channels", fontSize = 27.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
-                        val circleFocusers = remember(subscriptions.map { it.channelUrl }) {
-                            subscriptions.map { FocusRequester() }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val circlesState = rememberLazyListState()
+                        val circlesScope = rememberCoroutineScope()
+                        val circleFocuserMap = remember { mutableMapOf<String, FocusRequester>() }
+                        val circleFocusers = subscriptions.map { circleFocuserMap.getOrPut(it.channelUrl) { FocusRequester() } }
+                        LazyRow(state = circlesState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(subscriptions, key = { _, s -> s.channelUrl }) { index, sub ->
                                 TvChannelCircle(
                                     name = sub.name,
                                     avatar = sub.avatar,
                                     modifier = Modifier
                                         .focusRequester(circleFocusers[index])
-                                        .tvRowLeftRight(circleFocusers.getOrNull(index - 1), circleFocusers.getOrNull(index + 1)),
+                                        .tvRowLeftRight(
+                                            prev = circleFocusers.getOrNull(index - 1),
+                                            next = circleFocusers.getOrNull(index + 1),
+                                            memory = memory,
+                                            onUnattachedPrev = if (index > 0) {
+                                                {
+                                                    circlesScope.launch {
+                                                        circlesState.scrollToItem(index - 1)
+                                                        delay(16)
+                                                        runCatching { circleFocusers[index - 1].requestFocus() }
+                                                    }
+                                                }
+                                            } else null,
+                                            onUnattachedNext = if (index < subscriptions.lastIndex) {
+                                                {
+                                                    circlesScope.launch {
+                                                        circlesState.scrollToItem(index + 1)
+                                                        delay(16)
+                                                        runCatching { circleFocusers[index + 1].requestFocus() }
+                                                    }
+                                                }
+                                            } else null,
+                                        ),
                                     onClick = { onOpenChannel(sub.channelUrl, sub.name) },
                                 )
                             }
