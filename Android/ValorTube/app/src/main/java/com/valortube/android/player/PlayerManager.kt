@@ -443,7 +443,7 @@ class PlayerManager(
         val name = e::class.java.simpleName
         val msg = e.message.orEmpty()
         return when {
-            name.contains("AgeRestricted") -> "This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in."
+            name.contains("AgeRestricted") -> "This video is age-restricted. Sign in with your Google account or the TV sign-in to play it."
             name.contains("Private") -> "This video is private."
             name.contains("Geographic") -> "This video isn't available in your country."
             name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."

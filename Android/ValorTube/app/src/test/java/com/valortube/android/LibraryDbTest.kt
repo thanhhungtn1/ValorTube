@@ -102,6 +102,27 @@ class LibraryDbTest {
         assertEquals(null, lib.playlist(id).first())
     }
 
+    @Test fun watchLaterImportMergesAndKeepsYoutubeOrder() = runBlocking {
+        // YouTube's Watch later, most recent first.
+        assertEquals(3, lib.importWatchLater(listOf(video(3), video(1), video(2))))
+        assertEquals(listOf("vid3", "vid1", "vid2"), db.playlists().videosList(AppDatabase.WATCH_LATER).map { it.videoId })
+
+        // Saved here while offline: kept, after the account's videos.
+        lib.addToPlaylist(AppDatabase.WATCH_LATER, video(9))
+        assertEquals(1, lib.importWatchLater(listOf(video(2), video(5), video(3))))
+        assertEquals(
+            listOf("vid2", "vid5", "vid3", "vid1", "vid9"),
+            db.playlists().videosList(AppDatabase.WATCH_LATER).map { it.videoId },
+        )
+
+        // A sync with nothing new changes nothing.
+        assertEquals(0, lib.importWatchLater(listOf(video(2), video(5))))
+        assertEquals(
+            listOf("vid2", "vid5", "vid3", "vid1", "vid9"),
+            db.playlists().videosList(AppDatabase.WATCH_LATER).map { it.videoId },
+        )
+    }
+
     @Test fun subscriptionsImportSkipsDuplicates() = runBlocking {
         val a = Subscription(SubscriptionFormats.channelUrl("UCa"), "UCa", "A", null)
         val b = Subscription(SubscriptionFormats.channelUrl("UCb"), "UCb", "B", null)

@@ -782,8 +782,7 @@ fun TvPlayer(
                                                     icon = Icons.Filled.Bookmark,
                                                 ) {
                                                     scope.launch {
-                                                        val saved = container.library.toggleWatchLater(video)
-                                                        onToast(if (saved) "Saved to Watch later" else "Removed from Watch later")
+                                                        onToast(container.engagement.toggleWatchLater(video))
                                                     }
                                                 },
                                             )

@@ -158,8 +158,8 @@ class YouTubeRepository {
                 mapDetails(id, info)
             }
         } catch (e: Exception) {
-            val hasTvAuth = RustCore.syncTvToken()
-            if (!shouldFallbackToCore(e, hasTvAuth)) throw e
+            val hasAccountAuth = RustCore.syncAccount()
+            if (!shouldFallbackToCore(e, hasAccountAuth)) throw e
             val core = RustCore.resolveStreams(id, forceRefresh = forceRefresh) ?: throw e
             val channelUrl = if (core.channelId.isNotBlank()) "https://www.youtube.com/channel/${core.channelId}" else ""
             val avatar = if (channelUrl.isNotBlank()) {
@@ -486,10 +486,15 @@ sealed interface ResolvedLink {
     data class Playlist(val url: String) : ResolvedLink
 }
 
-internal fun shouldFallbackToCore(e: Throwable, hasTvAuth: Boolean = false): Boolean = when (e) {
+/**
+ * Whether the Rust core should be tried after NewPipe failed. Age-restricted
+ * videos are only worth trying when a sign-in (TV token or browser cookies)
+ * can authenticate the request; private videos never are.
+ */
+internal fun shouldFallbackToCore(e: Throwable, hasAccountAuth: Boolean = false): Boolean = when (e) {
     is kotlinx.coroutines.CancellationException,
     is PrivateContentException -> false
-    is AgeRestrictedContentException -> hasTvAuth
+    is AgeRestrictedContentException -> hasAccountAuth
     else -> true
 }
 

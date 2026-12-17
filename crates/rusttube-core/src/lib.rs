@@ -5,9 +5,9 @@
 //! The desktop binary still carries its own copy; this crate is the
 //! Android slice — HTTP (ureq/rustls), InnerTube player parsing and
 //! stream extraction (visionOS/iOS/Android VR/Android clients),
-//! SponsorBlock/DeArrow/RYD services. yt-dlp, the signed-in TV client
-//! with JS-challenge solving, and the browser-session auth stay desktop
-//! (a later core phase can add the QuickJS-embedded solver path).
+//! the signed-in TV client with JS-challenge solving (the TV sign-in's
+//! OAuth token, or the browser sign-in's cookies), SponsorBlock/DeArrow/RYD
+//! services. yt-dlp and the desktop's browser-profile sign-in stay desktop.
 //!
 //! Settings come from the host through [`CoreConfig`] instead of the
 //! desktop store: the Android app owns its preferences (DataStore) and
@@ -54,6 +54,19 @@ impl Default for CoreConfig {
 static CONFIG: RwLock<Option<CoreConfig>> = RwLock::new(None);
 static TV_TOKEN: RwLock<Option<String>> = RwLock::new(None);
 
+/// The browser ("Sign in with Google") session: youtube.com's own cookies,
+/// which the core sends with a signed-in player request exactly as the desktop
+/// app feeds them to yt-dlp. Playback then sees the same account as the app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebSession {
+    /// The cookies already joined for a `Cookie` header: `name=value; name=value`.
+    pub cookies: String,
+    /// The brand-account page id, when youtube.com showed one (`X-Goog-PageId`).
+    pub page_id: Option<String>,
+}
+
+static WEB_SESSION: RwLock<Option<WebSession>> = RwLock::new(None);
+
 pub fn set_tv_access_token(token: Option<String>) {
     let next = token.filter(|t| !t.is_empty());
     let mut guard = TV_TOKEN.write().unwrap();
@@ -66,6 +79,33 @@ pub fn set_tv_access_token(token: Option<String>) {
 
 pub fn tv_access_token() -> Option<String> {
     TV_TOKEN.read().unwrap().clone()
+}
+
+/// Sets (or clears) the browser session used for signed-in playback. Streams
+/// resolved for the previous account are forgotten: a signed-out resolution
+/// may be the 360p kids fallback, while the signed-in one is full quality.
+pub fn set_web_session(session: Option<WebSession>) {
+    let next = session.and_then(|s| {
+        let cookies = s.cookies.trim().to_string();
+        if cookies.is_empty() {
+            None
+        } else {
+            Some(WebSession {
+                cookies,
+                page_id: s.page_id.filter(|p| !p.is_empty()),
+            })
+        }
+    });
+    let mut guard = WEB_SESSION.write().unwrap();
+    if *guard != next {
+        *guard = next;
+        drop(guard);
+        crate::streams::clear_cache();
+    }
+}
+
+pub fn web_session() -> Option<WebSession> {
+    WEB_SESSION.read().unwrap().clone()
 }
 
 /// Initializes (or updates) the core configuration and creates the

@@ -276,15 +276,15 @@ private fun SignedIn(
         Spacer(Modifier.height(20.dp))
         SessionRow(
             Icons.Outlined.Language, "Google session",
-            if (web != null) "Connected · comments, replies and comment likes" else "Needed to comment and reply",
+            if (web != null) "Connected · signed-in playback, history, Watch later and comments" else "Needed to comment and reply",
             action = if (web != null) "Remove" else "Sign in", onAction = if (web != null) onDisconnectWeb else onWebSignIn,
         )
         SessionRow(
             Icons.Outlined.Tv, "TV sign-in",
-            if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
+            if (tv != null) "Connected · signed-in playback, likes and your home feed" else "Optional · another way to sign in for those",
             action = if (tv != null) "Sign out" else if (busy) "…" else "Add", onAction = if (tv != null) onSignOutTv else onCode,
         )
-        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history and searches", action = "Sync", onAction = onImport)
+        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history, Watch later and searches", action = "Sync", onAction = onImport)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.padding(horizontal = 20.dp)) { PrivacyNote() }
         Spacer(Modifier.height(12.dp))

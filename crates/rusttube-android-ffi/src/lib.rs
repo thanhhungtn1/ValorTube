@@ -277,9 +277,32 @@ pub fn set_tv_access_token(token: Option<String>) {
     rusttube_core::set_tv_access_token(token);
 }
 
+/// The browser sign-in's youtube.com cookies (joined for a `Cookie` header) and
+/// its brand-account page id, so signed-in playback works without the TV
+/// sign-in — Made for Kids videos then resolve to full-quality adaptive
+/// streams instead of the anonymous 360p fallback.
+#[uniffi::export]
+pub fn set_web_session(cookies: Option<String>, page_id: Option<String>) {
+    rusttube_core::set_web_session(
+        cookies.map(|cookies| rusttube_core::WebSession { cookies, page_id }),
+    );
+}
+
 #[uniffi::export]
 pub fn set_original_audio(on: bool) {
     rusttube_core::set_original_audio(on);
+}
+
+/// The TV player script's `signatureTimestamp`. A signed-in TV player request
+/// without it is answered "The page needs to be reloaded" / UNPLAYABLE, so the
+/// watch-history reporter must send it like the stream resolver does. Fetched
+/// (and cached for an hour) by the same code the signed-in resolution uses.
+#[uniffi::export]
+pub fn player_signature_timestamp() -> Option<i64> {
+    rusttube_core::jsc::player()
+        .ok()
+        .and_then(|p| p.sts)
+        .map(|v| v as i64)
 }
 
 #[uniffi::export]
@@ -289,9 +312,10 @@ pub fn core_info() -> FfiCoreInfo {
 
 // ----------------------------------------------------------------- streams
 
-/// Resolves playable streams (visionOS/iOS HLS first, then Android VR /
+/// Resolves playable streams (visionOS/iOS HLS first, then the signed-in
+/// TVHTML5 client when either sign-in is connected, then Android VR /
 /// Android adaptive formats), mirroring the desktop auto backend minus
-/// yt-dlp and the signed-in TV client.
+/// yt-dlp.
 #[uniffi::export]
 pub fn resolve_streams(video_id: String) -> Result<FfiStreamInfo, AndroidCoreError> {
     let info = rusttube_core::streams::get_streams(&video_id).map_err(err)?;

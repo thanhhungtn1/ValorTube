@@ -37,4 +37,22 @@ class Engagement(private val c: AppContainer) {
         if (!c.account.signedIn || !id.startsWith("UC")) return null
         return try { c.account.setSubscribed(id, on); null } catch (e: Exception) { "Saved here, but YouTube didn't update: ${describe(e)}" }
     }
+
+    /**
+     * Saves [video] to, or removes it from, Watch later. The local library
+     * changes at once; a signed-in account's YouTube Watch later is updated
+     * too, so the playlist stays the same on every device. Returns the message
+     * to show.
+     */
+    suspend fun toggleWatchLater(video: VideoItem): String {
+        val added = c.library.toggleWatchLater(video)
+        val done = if (added) "Saved to Watch later" else "Removed from Watch later"
+        if (!c.account.signedIn) return done
+        return try {
+            c.account.setWatchLater(video.id, added)
+            done
+        } catch (e: Exception) {
+            "$done on this device, but YouTube didn't update: ${describe(e)}"
+        }
+    }
 }

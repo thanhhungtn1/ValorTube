@@ -113,8 +113,7 @@ fun VideoMenuSheet(
             }
             MenuItem(Icons.Outlined.WatchLater, "Save to Watch later") {
                 c.scope.launch {
-                    val added = c.library.toggleWatchLater(video)
-                    actions.toast(if (added) "Saved to Watch later" else "Removed from Watch later")
+                    actions.toast(c.engagement.toggleWatchLater(video))
                 }
                 onDismiss()
             }

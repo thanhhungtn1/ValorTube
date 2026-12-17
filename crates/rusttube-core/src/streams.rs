@@ -1,7 +1,8 @@
 //! Stream extraction (Android core slice): the visionOS/iOS HLS clients
 //! and the Android VR/Android adaptive-format clients from the desktop
-//! `src/api/streams.rs`, minus yt-dlp, the signed-in TV client and its
-//! JS-challenge solving. Settings come from [`crate::config`].
+//! `src/api/streams.rs`, minus yt-dlp. Includes the signed-in TVHTML5 client
+//! fed by the TV sign-in's OAuth token or the browser sign-in's cookies.
+//! Settings come from [`crate::config`].
 use crate::http;
 use crate::json::*;
 use crate::types::*;
@@ -113,8 +114,17 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
         }
         Err(e) => e,
     };
-    if crate::tv_access_token().is_some() {
+    if crate::tv_access_token().is_some() || crate::web_session().is_some() {
         match tv_signed_in(video_id) {
+            Ok(info) => return Ok(info),
+            Err(e) => last_err = anyhow!("{last_err}\n{e}"),
+        }
+    }
+    // The browser sign-in alone also gets a usable HLS manifest (up to 1080p,
+    // no PO token), which is how Made for Kids videos outside the Kids
+    // catalog reach full quality instead of the anonymous 360p muxed file.
+    if crate::web_session().is_some() {
+        match web_hls_signed_in(video_id) {
             Ok(info) => return Ok(info),
             Err(e) => last_err = anyhow!("{last_err}\n{e}"),
         }
@@ -735,6 +745,10 @@ const TV_SIMPLY_UA: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit
 
 const MWEB_UA: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 
+/// Safari user agent: with a signed-in ("trusted") session the WEB client as
+/// Safari answers with pre-merged HLS formats instead of SABR-only data.
+const WEB_SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)";
+
 struct JsMuxedClient {
     label: &'static str,
     source: &'static str,
@@ -745,12 +759,53 @@ struct JsMuxedClient {
     origin: &'static str,
 }
 
+/// Headers for the signed-in player request: the TV sign-in's bearer token,
+/// the browser sign-in's cookies, or both. `None` when neither is connected.
+///
+/// The cookies are exactly what yt-dlp gets from `--cookies` and what the
+/// desktop app's `ytdlp_signed_in` path hands it: the TVHTML5 client accepts
+/// them, and unlike the WEB client its adaptive formats need no PO token.
+fn signed_in_headers(
+    token: Option<&str>,
+    web: Option<&crate::WebSession>,
+) -> Option<Vec<(&'static str, String)>> {
+    if token.is_none() && web.is_none() {
+        return None;
+    }
+    let mut headers: Vec<(&'static str, String)> = vec![
+        ("User-Agent", TV5_UA.to_string()),
+        ("X-YouTube-Client-Name", "7".to_string()),
+        ("X-YouTube-Client-Version", TV5_VERSION.to_string()),
+        ("Origin", "https://www.youtube.com".to_string()),
+    ];
+    if let Some(t) = token {
+        headers.push(("Authorization", format!("Bearer {t}")));
+    }
+    if let Some(w) = web {
+        headers.push(("Cookie", w.cookies.clone()));
+        headers.push(("X-Origin", "https://www.youtube.com".to_string()));
+        headers.push(("X-Goog-AuthUser", "0".to_string()));
+        headers.push(("X-Youtube-Bootstrap-Logged-In", "true".to_string()));
+        if let Some(p) = w.page_id.as_deref().filter(|p| !p.is_empty()) {
+            headers.push(("X-Goog-PageId", p.to_string()));
+        }
+    }
+    Some(headers)
+}
+
 fn tv_signed_in(video_id: &str) -> Result<StreamInfo> {
-    let Some(token) = crate::tv_access_token() else {
-        return Err(anyhow!("TV (signed in): no token"));
+    let token = crate::tv_access_token();
+    let web = crate::web_session();
+    let Some(headers) = signed_in_headers(token.as_deref(), web.as_ref()) else {
+        return Err(anyhow!("TV (signed in): no credentials"));
+    };
+    let label = if token.is_some() {
+        "TV (signed in)"
+    } else {
+        "TV (browser session)"
     };
     let s = crate::config();
-    let player = crate::jsc::player().map_err(|e| anyhow!("TV (signed in): player script: {e}"))?;
+    let player = crate::jsc::player().map_err(|e| anyhow!("{label}: player script: {e}"))?;
     let body = json!({
         "videoId": video_id,
         "contentCheckOk": true,
@@ -764,29 +819,91 @@ fn tv_signed_in(video_id: &str) -> Result<StreamInfo> {
         }},
         "playbackContext": { "contentPlaybackContext": { "signatureTimestamp": player.sts } }
     });
-    let auth = format!("Bearer {token}");
-    let headers = [
-        ("User-Agent", TV5_UA),
-        ("X-YouTube-Client-Name", "7"),
-        ("X-YouTube-Client-Version", TV5_VERSION),
-        ("Origin", "https://www.youtube.com"),
-        ("Authorization", auth.as_str()),
-    ];
+    let header_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let mut r = http::post_json(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        &body,
+        &header_refs,
+    )?;
+    if let Some(err) = playability_error(&r, Some(label)) {
+        return Err(err);
+    }
+    unlock_stream_urls(&mut r, &player).map_err(|e| anyhow!("{label}: {e}"))?;
+    let mut info = parse_player(&r);
+    sort_formats(&mut info);
+    info.source = if token.is_some() {
+        "tv-account"
+    } else {
+        "web-account"
+    };
+    if info.video.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
+        return Err(anyhow!("{label}: no playable formats"));
+    }
+    Ok(info)
+}
+
+/// The browser sign-in's HLS path: youtube.com's own WEB client, as Safari,
+/// answers a signed-in ("trusted") session with pre-merged 144p–1080p HLS.
+/// Unlike its adaptive URLs, that manifest plays without a PO token — the
+/// desktop app gets the same through yt-dlp's `web_safari` client — so Made
+/// for Kids videos outside the Kids catalog reach full quality here.
+fn web_hls_signed_in(video_id: &str) -> Result<StreamInfo> {
+    const LABEL: &str = "Web (browser session)";
+    let Some(web) = crate::web_session() else {
+        return Err(anyhow!("{LABEL}: no cookies"));
+    };
+    let s = crate::config();
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": { "client": {
+            "clientName": "WEB", "clientVersion": WEB_VERSION,
+            "userAgent": WEB_SAFARI_UA,
+            "hl": s.language, "gl": s.region,
+        }},
+    });
+    let mut headers = vec![
+        ("User-Agent", WEB_SAFARI_UA),
+        ("X-YouTube-Client-Name", "1"),
+        ("X-YouTube-Client-Version", WEB_VERSION),
+        ("Origin", "https://www.youtube.com"),
+        ("X-Origin", "https://www.youtube.com"),
+        ("X-Goog-AuthUser", "0"),
+        ("X-Youtube-Bootstrap-Logged-In", "true"),
+        ("Cookie", web.cookies.as_str()),
+    ];
+    if let Some(p) = web.page_id.as_deref().filter(|p| !p.is_empty()) {
+        headers.push(("X-Goog-PageId", p));
+    }
+    let r = http::post_json(
         "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
         &body,
         &headers,
     )?;
-    if let Some(err) = playability_error(&r, Some("TV (signed in)")) {
+    if let Some(err) = playability_error(&r, Some(LABEL)) {
         return Err(err);
     }
-    unlock_stream_urls(&mut r, &player).map_err(|e| anyhow!("TV (signed in): {e}"))?;
     let mut info = parse_player(&r);
-    sort_formats(&mut info);
-    info.source = "tv-account";
-    if info.video.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
-        return Err(anyhow!("TV (signed in): no playable formats"));
+    let hls = info
+        .hls_url
+        .clone()
+        .ok_or_else(|| anyhow!("{LABEL}: no HLS manifest"))?;
+    // the signed-in client's adaptive URLs need a PO token; HLS does not
+    info.audio.clear();
+    info.muxed.clear();
+    let (video, audio, hls_orig_lang) = match hls_variants(video_id, &hls, !info.is_live) {
+        Ok(v) => v,
+        Err(e) if e.to_string().starts_with("HLS audio") => return Err(anyhow!("{LABEL}: {e}")),
+        Err(_) => Default::default(),
+    };
+    info.video = video;
+    info.audio = audio;
+    if info.original_language.is_none() {
+        info.original_language = hls_orig_lang;
     }
+    info.hls_only = true;
+    info.source = "web-hls";
     Ok(info)
 }
 
@@ -1492,6 +1609,59 @@ mod tests {
             hls_media_name(line).as_deref(),
             Some("Tiếng Việt - original")
         );
+    }
+
+    #[test]
+    fn signed_in_headers_use_token_or_browser_cookies() {
+        use crate::WebSession;
+        // Neither sign-in: no signed-in request is attempted.
+        assert!(signed_in_headers(None, None).is_none());
+
+        // TV sign-in: the OAuth bearer token, as before.
+        let tv = signed_in_headers(Some("tok"), None).expect("tv headers");
+        assert!(
+            tv.iter()
+                .any(|(k, v)| *k == "Authorization" && v == "Bearer tok")
+        );
+        assert!(!tv.iter().any(|(k, _)| *k == "Cookie"));
+
+        // Browser ("Sign in with Google") session: the same TVHTML5 request,
+        // authenticated by youtube.com's cookies instead of a token.
+        let web = WebSession {
+            cookies: "SID=a; SAPISID=b".into(),
+            page_id: Some("12345".into()),
+        };
+        let browser = signed_in_headers(None, Some(&web)).expect("browser headers");
+        assert!(
+            browser
+                .iter()
+                .any(|(k, v)| *k == "Cookie" && v == "SID=a; SAPISID=b")
+        );
+        assert!(
+            browser
+                .iter()
+                .any(|(k, v)| *k == "X-Goog-AuthUser" && v == "0")
+        );
+        assert!(
+            browser
+                .iter()
+                .any(|(k, v)| *k == "X-Goog-PageId" && v == "12345")
+        );
+        assert!(browser.iter().any(|(k, _)| *k == "X-YouTube-Client-Name"));
+        assert!(!browser.iter().any(|(k, _)| *k == "Authorization"));
+
+        // Both connected: the bearer token stays, the cookies ride along.
+        let both = signed_in_headers(Some("tok"), Some(&web)).expect("headers");
+        assert!(both.iter().any(|(k, _)| *k == "Authorization"));
+        assert!(both.iter().any(|(k, _)| *k == "Cookie"));
+
+        // An empty page id is not sent.
+        let no_page = WebSession {
+            cookies: "SID=a".into(),
+            page_id: Some(String::new()),
+        };
+        let h = signed_in_headers(None, Some(&no_page)).expect("headers");
+        assert!(!h.iter().any(|(k, _)| *k == "X-Goog-PageId"));
     }
 
     #[test]

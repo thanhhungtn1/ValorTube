@@ -125,6 +125,6 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun toggleWatchLater(v: com.valortube.android.data.model.VideoItem) {
-        viewModelScope.launch { c.library.toggleWatchLater(v) }
+        viewModelScope.launch { _messages.tryEmit(c.engagement.toggleWatchLater(v)) }
     }
 }

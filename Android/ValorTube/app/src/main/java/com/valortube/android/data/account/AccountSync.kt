@@ -1,6 +1,7 @@
 package com.valortube.android.data.account
 
 import com.valortube.android.data.LibraryRepository
+import com.valortube.android.data.model.VideoItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 class SyncResult(
     val subscriptions: Int,
     val history: Int,
+    val watchLater: Int,
     val searches: Int,
     val errors: List<String>,
 ) {
@@ -18,6 +20,7 @@ class SyncResult(
         val parts = buildList {
             add("$subscriptions subscription${if (subscriptions == 1) "" else "s"}")
             add("$history new watched video${if (history == 1) "" else "s"}")
+            add("$watchLater Watch later video${if (watchLater == 1) "" else "s"}")
             add("$searches new search${if (searches == 1) "" else "es"}")
         }
         val head = "Synced " + parts.joinToString(", ")
@@ -26,8 +29,9 @@ class SyncResult(
 }
 
 /**
- * Brings the signed-in account's subscriptions, watch history and search history into the
- * local library, which is what Home, History and Search read from.
+ * Brings the signed-in account's subscriptions, watch history, Watch later and
+ * search history into the local library, which is what Home, History, Library
+ * and Search read from.
  */
 class AccountSync(private val account: AccountRepository, private val library: LibraryRepository) {
     private val lock = Mutex()
@@ -54,12 +58,32 @@ class AccountSync(private val account: AccountRepository, private val library: L
                 val errors = ArrayList<String>()
                 val subs = runCatching { account.subscribedChannels().onEach { library.subscribe(it) }.size }
                     .onFailure { errors += "Subscriptions: ${it.message ?: "failed"}" }.getOrDefault(0)
-                val history = runCatching { library.importHistory(account.watchHistory()) }
+                val remoteHistory: List<VideoItem> = runCatching { account.watchHistory() }
+                    .onFailure { errors += "Watch history: ${it.message ?: "failed"}" }.getOrDefault(emptyList())
+                val history = runCatching { library.importHistory(remoteHistory) }
                     .onFailure { errors += "Watch history: ${it.message ?: "failed"}" }.getOrDefault(0)
-                val searches = runCatching { library.importSearches(account.searchHistory()) }
-                    .onFailure { errors += "Search history: ${it.message ?: "failed"}" }.getOrDefault(0)
+                val remoteLater: List<VideoItem> = runCatching { account.watchLater() }
+                    .onFailure { errors += "Watch later: ${it.message ?: "failed"}" }.getOrDefault(emptyList())
+                val watchLater = runCatching { library.importWatchLater(remoteLater) }
+                    .onFailure { errors += "Watch later: ${it.message ?: "failed"}" }.getOrDefault(0)
+                val remoteSearches: List<String> = runCatching { account.searchHistory() }
+                    .onFailure { errors += "Searches: ${it.message ?: "failed"}" }.getOrDefault(emptyList())
+                val searches = runCatching { library.importSearches(remoteSearches) }
+                    .onFailure { errors += "Searches: ${it.message ?: "failed"}" }.getOrDefault(0)
+                android.util.Log.i(
+                    "AccountSync",
+                    "remote history: ${remoteHistory.size} videos (newest ${remoteHistory.take(2).joinToString { it.id }}), " +
+                        "watch later: ${remoteLater.size} videos",
+                )
                 lastSync = System.currentTimeMillis()
-                SyncResult(subs, history, searches, errors).also { if (report) _results.tryEmit(it) }
+                SyncResult(subs, history, watchLater, searches, errors).also {
+                    android.util.Log.i(
+                        "AccountSync",
+                        "synced subscriptions=$subs history=$history watchLater=$watchLater searches=$searches" +
+                            if (errors.isEmpty()) "" else " errors=${errors.joinToString(" | ")}",
+                    )
+                    if (report) _results.tryEmit(it)
+                }
             } finally {
                 _running.value = false
             }

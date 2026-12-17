@@ -71,6 +71,31 @@ class LibraryRepository(private val db: AppDatabase, private val settings: Setti
         return added
     }
 
+    /**
+     * Merges the account's Watch later (most recent first) into the local
+     * playlist: videos saved on YouTube but not here are added, and the shared
+     * ones take YouTube's order. Videos saved on this device while offline are
+     * kept, after the account's. Returns how many were new.
+     */
+    suspend fun importWatchLater(videos: List<VideoItem>): Int {
+        if (videos.isEmpty()) return 0
+        val pid = AppDatabase.WATCH_LATER
+        val local = db.playlists().videosList(pid).map { it.videoId }
+        val known = local.toHashSet()
+        var added = 0
+        for (v in videos) {
+            if (known.add(v.id)) {
+                db.playlists().add(pid, v)
+                added++
+            }
+        }
+        // Newest first, as YouTube shows it, with this device's extras last.
+        val remote = videos.map { it.id }.filter { it in known }.distinct()
+        val order = remote + local.filter { it !in remote }
+        if (order.isNotEmpty()) db.playlists().reorder(pid, order)
+        return added
+    }
+
     // Subscriptions
     val subscriptions: Flow<List<Subscription>> = db.subscriptions().all()
     fun isSubscribed(url: String): Flow<Boolean> = db.subscriptions().isSubscribed(url)

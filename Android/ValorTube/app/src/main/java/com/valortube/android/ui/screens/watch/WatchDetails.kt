@@ -221,7 +221,6 @@ fun WatchDetails(
                 item { ActionPill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save", onClick = onSave) }
                 item {
                     ActionPill(if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater, if (watchLater) "Saved" else "Watch later") {
-                        actions.toast(if (!watchLater) "Saved to Watch later" else "Removed from Watch later")
                         vm.toggleWatchLater(v)
                     }
                 }

@@ -403,7 +403,7 @@ class LogicTest {
         assertTrue(
             com.valortube.android.data.shouldFallbackToCore(
                 org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException("age-restricted"),
-                hasTvAuth = true,
+                hasAccountAuth = true,
             ),
         )
         assertFalse(

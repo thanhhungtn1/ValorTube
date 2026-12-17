@@ -77,6 +77,13 @@ class AppContainer(val context: Context) {
         // Rust core (stream resolution + SponsorBlock); best-effort, the
         // Kotlin/NewPipe paths stay as fallbacks when it is unavailable.
         RustCore.tvTokenProvider = { account.tvAuth()?.token }
+        // The Google sign-in is the cookies the in-app browser got; signed-in
+        // playback (Made for Kids, age-restricted) needs them in the core too.
+        RustCore.webSessionProvider = {
+            account.webAuth()?.let { auth ->
+                auth.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" } to auth.pageId
+            }
+        }
         scope.launch {
             RustCore.init(context, settings.current, effectiveRegion(settings.current))
             combine(settings.settings, deviceRegion) { s, device -> s to device }
@@ -102,22 +109,31 @@ class AppContainer(val context: Context) {
         }
         scope.launch {
             var seenInitial = false
-            account.tv.collect {
-                if (seenInitial) {
-                    RustCore.syncTvToken()
-                    youtube.clearDetailsCache()
+            combine(account.tv, account.web) { tv, web -> (tv?.name ?: "") to (web?.name ?: "") }
+                .distinctUntilChanged()
+                .collect {
+                    if (seenInitial) {
+                        RustCore.syncAccount()
+                        youtube.clearDetailsCache()
+                    }
+                    seenInitial = true
                 }
-                seenInitial = true
-            }
         }
-        // Signing in (either way) brings the account's subscriptions and history in; so does each start.
+        // Signing in (either way) brings the account's subscriptions, watch
+        // history, searches and Watch later in; so does each start. Adding a
+        // second sign-in is a change too, even when the name is the same.
         scope.launch {
-            var wasSignedIn: Boolean? = null
-            account.account.map { it != null }.distinctUntilChanged().collect { signedIn ->
-                if (signedIn && wasSignedIn != null && wasSignedIn == false) accountSync.sync()
-                else if (signedIn && wasSignedIn == null) accountSync.syncIfStale()
-                wasSignedIn = signedIn
+            var seenInitial = false
+            combine(account.tv, account.web) { tv, web ->
+                Triple(tv != null, web != null, (tv?.name ?: "") + "|" + (web?.name ?: ""))
             }
+                .distinctUntilChanged()
+                .collect { (hasTv, hasWeb, _) ->
+                    if (hasTv || hasWeb) {
+                        if (seenInitial) accountSync.sync() else accountSync.syncIfStale()
+                    }
+                    seenInitial = true
+                }
         }
         scope.launch {
             if (settings.current.sbUserId.isBlank()) settings.set(K.sbUserId, SponsorBlock.newUserId())

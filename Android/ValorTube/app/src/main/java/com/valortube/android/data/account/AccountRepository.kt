@@ -318,6 +318,51 @@ class AccountRepository(private val store: SecureStore) {
     }
 
     /**
+     * The account's Watch later playlist, most recent first. YouTube keeps it
+     * as playlist `WL`, readable through the TV client or the browser session.
+     */
+    suspend fun watchLater(limit: Int = 200): List<VideoItem> {
+        val (client, auth) = reader() ?: return emptyList()
+        val out = LinkedHashMap<String, VideoItem>()
+        var cont: String? = null
+        for (pageIdx in 0 until 6) {
+            val token = cont
+            val r = InnerTube.call("browse", client, auth) {
+                if (token != null) put("continuation", token) else put("browseId", "VLWL")
+            }
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+                throw IOException("YouTube refused the Google session. Sign in again.")
+            }
+            val page = Items.collect(r)
+            for (item in page.items) if (item is VideoItem && item.id.isNotBlank()) out.putIfAbsent(item.id, item)
+            cont = page.continuation?.takeIf { it != token }
+            if (cont == null || out.size >= limit) break
+        }
+        return out.values.take(limit)
+    }
+
+    /** Adds [videoId] to, or removes it from, the account's Watch later playlist. */
+    suspend fun setWatchLater(videoId: String, saved: Boolean) {
+        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val r = InnerTube.call("browse/edit_playlist", client, auth) {
+            put("playlistId", "WL")
+            putJsonArray("actions") {
+                add(buildJsonObject {
+                    if (saved) {
+                        put("action", "ACTION_ADD_VIDEO")
+                        put("addedVideoId", videoId)
+                    } else {
+                        put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
+                        put("removedVideoId", videoId)
+                    }
+                })
+            }
+        }
+        val status = J.s(r, "/status")
+        if (status != null && status != "STATUS_SUCCEEDED") throw IOException("YouTube didn't update Watch later ($status)")
+    }
+
+    /**
      * The account's recent searches (made on the phone, TV or web), most recent first. YouTube
      * offers them as the suggestions for an empty query when the request is signed in.
      */

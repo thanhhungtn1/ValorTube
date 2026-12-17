@@ -2,6 +2,7 @@ package com.valortube.android.data.account
 
 import android.util.Log
 import com.valortube.android.data.innertube.InnerTube
+import com.valortube.android.data.innertube.InnerTubeAuth
 import com.valortube.android.data.innertube.J
 import com.valortube.android.data.net.Http
 import com.valortube.android.data.prefs.SettingsRepository
@@ -11,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -22,12 +24,16 @@ import java.security.SecureRandom
 import java.util.Locale
 
 /**
- * Reports what the TV sign-in's account watches to its YouTube watch history, as the desktop
- * app does: the TV client's player response, asked for as the account, carries the
+ * Reports what the signed-in account watches to its YouTube watch history, as the desktop
+ * app does: the player response, asked for as the account, carries the
  * `playbackTracking` URLs; a playback ping at the start, then watchtime pings at 10, 20 and
  * 30 seconds and every 40 seconds after, and on pause and when the video is left.
  *
- * Only while signed in with the TV sign-in and Settings › History & privacy › Save watch
+ * Works with either sign-in: the TV sign-in's OAuth token, else the browser
+ * ("Sign in with Google") session's cookies — the ping then claims to be
+ * youtube.com's own web player, as the desktop app's reporting does.
+ *
+ * Only while signed in and Settings › History & privacy › Save watch
  * history is on. The pings go out one after another, in order.
  */
 class WatchReporter(
@@ -39,6 +45,8 @@ class WatchReporter(
 
     private var videoId: String? = null
     private var tracker: Tracking.Tracker? = null
+    /** The sign-in this playback is reported with; the same one for every ping. */
+    private var auth: Tracking.Auth? = null
     private var startedAt = 0.0
     private var lastPing = 0.0
     /** Where the stretch since the last report began. */
@@ -53,14 +61,20 @@ class WatchReporter(
                     work()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    // Never the exception itself: it can carry details of a signed-in request.
-                    Log.w(TAG, "watch history report failed (${e::class.java.simpleName})")
+                    // Our own messages ("no playback tracking (…)",
+                    // "stats answered HTTP …") never carry the sign-in.
+                    Log.w(TAG, "watch history report failed: ${e.message?.take(160) ?: e::class.java.simpleName}")
                 }
             }
         }
     }
 
-    private val enabled: Boolean get() = settings.current.saveWatchHistory && account.tv.value != null
+    private val enabled: Boolean get() = settings.current.saveWatchHistory && (account.tv.value != null || account.web.value != null)
+
+    /** The best sign-in: the TV session's token, else the browser session's cookies. */
+    private suspend fun currentAuth(): Tracking.Auth? =
+        account.tvAuth()?.let { Tracking.Auth.Tv(it.token) }
+            ?: account.webAuth()?.let { Tracking.Auth.Web(it.cookies, it.pageId) }
 
     /** A video started playing at [position] seconds. */
     fun begin(id: String, position: Double, length: Double) {
@@ -74,9 +88,13 @@ class WatchReporter(
         pings = 0
         playing = true
         enqueue {
-            val auth = account.tvAuth() ?: return@enqueue
-            val t = Tracking.start(auth.token, id, position, length)
-            if (videoId == id) tracker = t
+            val a = currentAuth() ?: return@enqueue
+            val t = Tracking.start(a, id, position, length)
+            Log.i(TAG, "reporting ${a::class.simpleName} for $id (playback ping sent)")
+            if (videoId == id) {
+                tracker = t
+                auth = a
+            }
         }
     }
 
@@ -99,6 +117,7 @@ class WatchReporter(
         if (position != null && t != null && position.isFinite() && position >= 0 && enabled) report(t, position, playing = false, last = true)
         tracker = null
         videoId = null
+        auth = null
     }
 
     private fun report(t: Tracking.Tracker, cmt: Double, playing: Boolean, last: Boolean) {
@@ -108,8 +127,8 @@ class WatchReporter(
         pings++
         this.playing = playing
         enqueue {
-            val auth = account.tvAuth() ?: return@enqueue
-            Tracking.report(auth.token, t, r)
+            val a = auth ?: return@enqueue
+            Tracking.report(a, t, r)
         }
     }
 
@@ -129,11 +148,23 @@ class WatchReporter(
     }
 }
 
-/** The requests behind [WatchReporter] (port of the desktop/iOS core's `tracking.rs`). */
+/** The requests behind [WatchReporter] (port of the desktop's `tracking.rs` + `web/reporting.rs`). */
 internal object Tracking {
-    // The desktop app's TV5 client: the one the pings claim to be.
+    // The desktop app's TV5 client: the one the TV pings claim to be.
     const val TV5_VERSION = "5.20251120"
     const val TV5_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+
+    /** How the report is signed in: the TV sign-in's token, or the browser's cookies. */
+    sealed interface Auth {
+        data class Tv(val token: String) : Auth
+        data class Web(val cookies: Map<String, String>, val pageId: String?) : Auth
+    }
+
+    /** The `c` / `cver` / `cplatform` a ping claims to come from, matching the player request. */
+    private fun clientOf(auth: Auth): Triple<String, String, String> = when (auth) {
+        is Auth.Tv -> Triple("TVHTML5", TV5_VERSION, "TV")
+        is Auth.Web -> Triple("WEB", InnerTube.WEB_VERSION, "DESKTOP")
+    }
 
     /** One playback being reported. [cpn] is the same for every ping of it. */
     data class Tracker(val videoId: String, val playback: String, val watchtime: String, val cpn: String, val len: Double)
@@ -170,24 +201,26 @@ internal object Tracking {
     }
 
     /** Gets the tracking URLs as the account and sends the playback ping. [len]: the length the app knows. */
-    suspend fun start(token: String, videoId: String, position: Double, len: Double): Tracker {
-        val r = tvPlayer(token, videoId)
+    suspend fun start(auth: Auth, videoId: String, position: Double, len: Double): Tracker {
+        val r = player(auth, videoId)
         fun url(k: String) = J.s(r, "/playbackTracking/$k/baseUrl")?.let(::www)
         val status = J.s(r, "/playabilityStatus/status").orEmpty()
+        val reason = J.s(r, "/playabilityStatus/reason").orEmpty()
+        val why = status + if (reason.isBlank()) "" else ": $reason"
         val t = Tracker(
             videoId = videoId,
-            playback = url("videostatsPlaybackUrl") ?: throw IOException("no playback tracking ($status)"),
-            watchtime = url("videostatsWatchtimeUrl") ?: throw IOException("no watchtime tracking ($status)"),
+            playback = url("videostatsPlaybackUrl") ?: throw IOException("no playback tracking ($why)"),
+            watchtime = url("videostatsWatchtimeUrl") ?: throw IOException("no watchtime tracking ($why)"),
             cpn = cpn(),
             len = J.s(r, "/videoDetails/lengthSeconds")?.toDoubleOrNull()?.takeIf { it > 0 } ?: len,
         )
-        ping(token, t, t.playback, 0.0, listOf("cmt" to f3(position), "rtn" to "0", "state" to "playing"))
+        ping(auth, t, t.playback, 0.0, listOf("cmt" to f3(position), "rtn" to "0", "state" to "playing"))
         return t
     }
 
     /** Reports the stretch watched since the last report. */
-    suspend fun report(token: String, t: Tracker, r: Report) {
-        ping(token, t, t.watchtime, r.rt, watchtimeFields(r))
+    suspend fun report(auth: Auth, t: Tracker, r: Report) {
+        ping(auth, t, t.watchtime, r.rt, watchtimeFields(r))
     }
 
     fun watchtimeFields(r: Report): List<Pair<String, String>> {
@@ -204,8 +237,58 @@ internal object Tracking {
 
     private fun f3(x: Double) = String.format(Locale.US, "%.3f", x)
 
+    /** The player response the tracking URLs come from, as the account. */
+    private suspend fun player(auth: Auth, videoId: String): JsonElement = when (auth) {
+        is Auth.Tv -> tvPlayer(auth.token, videoId)
+        // youtube.com's own player request: cookies + SAPISIDHASH via InnerTube.
+        is Auth.Web -> {
+            val sts = webSts()
+            InnerTube.call(
+                "player",
+                InnerTube.Client.WEB,
+                InnerTubeAuth.Cookies(auth.cookies, auth.pageId),
+            ) {
+                put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
+                if (sts != null) {
+                    putJsonObject("playbackContext") {
+                        putJsonObject("contentPlaybackContext") { put("signatureTimestamp", sts) }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The TV player's `signatureTimestamp`, from the core — the same value the
+     * signed-in stream resolution sends. A request without it is answered
+     * "The page needs to be reloaded" (UNPLAYABLE) and carries no tracking URLs.
+     */
+    private fun tvSts(): Long? =
+        runCatching { uniffi.rusttube_android_ffi.playerSignatureTimestamp() }.getOrNull()
+
+    /** The web player's `signatureTimestamp` (port of the desktop's `reporting::sts`), kept 6 h. */
+    @Volatile
+    private var webStsCache: Pair<Long, Long>? = null
+
+    private fun webSts(): Long? {
+        webStsCache?.let { (v, at) -> if (System.currentTimeMillis() - at < 6 * 3600_000L) return v }
+        val v = runCatching {
+            fun get(url: String): String = Http.client
+                .newCall(Request.Builder().url(url).header("User-Agent", Http.BROWSER_UA).build())
+                .execute().use { it.body.string() }
+            val api = get("https://www.youtube.com/iframe_api")
+            val id = api.split("/s/player/").getOrNull(1)
+                ?.takeWhile { it.isLetterOrDigit() || it == '_' || it == '-' } ?: return null
+            val js = get("https://www.youtube.com/s/player/$id/player_ias.vflset/en_US/base.js")
+            Regex("signatureTimestamp[:=](\\d+)").find(js)?.groupValues?.get(1)?.toLongOrNull()
+        }.getOrNull() ?: return null
+        webStsCache = v to System.currentTimeMillis()
+        return v
+    }
+
     /** The TV client's player response, as the account. */
-    private suspend fun tvPlayer(token: String, videoId: String) = withContext(Dispatchers.IO) {
+    private suspend fun tvPlayer(token: String, videoId: String): JsonElement = withContext(Dispatchers.IO) {
+        val sts = tvSts()
         val body = buildJsonObject {
             put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
             putJsonObject("context") {
@@ -213,6 +296,11 @@ internal object Tracking {
                     put("clientName", "TVHTML5"); put("clientVersion", TV5_VERSION)
                     put("deviceMake", "Samsung"); put("deviceModel", "UKS9800"); put("osName", "Tizen"); put("osVersion", "2.4.0")
                     put("userAgent", TV5_UA); put("hl", InnerTube.language); put("gl", InnerTube.region)
+                }
+            }
+            if (sts != null) {
+                putJsonObject("playbackContext") {
+                    putJsonObject("contentPlaybackContext") { put("signatureTimestamp", sts) }
                 }
             }
         }
@@ -231,18 +319,47 @@ internal object Tracking {
         }
     }
 
-    private suspend fun ping(token: String, t: Tracker, base: String, rt: Double, fields: List<Pair<String, String>>) = withContext(Dispatchers.IO) {
+    private suspend fun ping(auth: Auth, t: Tracker, base: String, rt: Double, fields: List<Pair<String, String>>) = withContext(Dispatchers.IO) {
         if (!isYouTube(base)) throw IOException("unexpected stats host")
-        val all = listOf(
-            "ver" to "2", "cpn" to t.cpn, "c" to "TVHTML5", "cver" to TV5_VERSION, "cplayer" to "UNIPLAYER",
-            "cplatform" to "TV", "cos" to "Tizen", "cosver" to "2.4.0", "fs" to "0", "volume" to "100", "muted" to "0",
-            "lact" to "1200", "len" to f3(t.len), "rt" to f3(rt),
-        ) + fields
+        val (client, version, platform) = clientOf(auth)
+        val all = buildList {
+            addAll(listOf(
+                "ver" to "2", "cpn" to t.cpn, "c" to client, "cver" to version, "cplayer" to "UNIPLAYER",
+                "cplatform" to platform,
+            ))
+            // youtube.com's own web player names its browser and OS, as the desktop app does.
+            if (client == "WEB") {
+                addAll(listOf("cbr" to "Chrome", "cbrver" to "140.0.0.0", "cos" to "Windows", "cosver" to "10.0"))
+            } else {
+                addAll(listOf("cos" to "Tizen", "cosver" to "2.4.0"))
+            }
+            addAll(listOf(
+                "fs" to "0", "volume" to "100", "muted" to "0", "lact" to "1200",
+                "len" to f3(t.len), "rt" to f3(rt),
+            ))
+            addAll(fields)
+        }
         val req = Request.Builder().url(statsUrl(base, all))
-            .header("User-Agent", TV5_UA)
-            .header("Authorization", "Bearer $token")
             .header("Referer", "https://www.youtube.com/watch?v=${t.videoId}")
             .header("Origin", "https://www.youtube.com")
+            .apply {
+                when (auth) {
+                    is Auth.Tv -> {
+                        header("User-Agent", TV5_UA)
+                        header("Authorization", "Bearer ${auth.token}")
+                    }
+                    // The ping carries the sign-in cookies: only ever to YouTube itself
+                    // (checked above by isYouTube).
+                    is Auth.Web -> {
+                        header("User-Agent", Http.BROWSER_UA)
+                        header("Cookie", auth.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+                        header("X-Origin", "https://www.youtube.com")
+                        header("X-Goog-AuthUser", "0")
+                        auth.pageId?.takeIf { id -> id.isNotEmpty() && id.all(Char::isDigit) }
+                            ?.let { header("X-Goog-PageId", it) }
+                    }
+                }
+            }
             .build()
         fun send(): Int = Http.client.newCall(req).execute().use { it.code }
         // One retry on a server error, as the desktop app.

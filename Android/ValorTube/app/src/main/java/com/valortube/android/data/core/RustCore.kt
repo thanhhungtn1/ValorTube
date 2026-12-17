@@ -41,8 +41,20 @@ object RustCore {
     @Volatile
     var tvTokenProvider: (suspend () -> String?)? = null
 
+    /**
+     * The browser ("Sign in with Google") session: youtube.com's cookies joined
+     * for a `Cookie` header, and the brand-account page id when there is one.
+     * Playback uses it exactly as the TV sign-in's token, so Made for Kids
+     * videos resolve to full quality instead of the anonymous 360p fallback.
+     */
+    @Volatile
+    var webSessionProvider: (() -> Pair<String, String?>?)? = null
+
     @Volatile
     private var lastSyncedTvToken: String? = null
+
+    @Volatile
+    private var lastSyncedWebSession: String? = null
 
     private object AndroidJsEvaluator : FfiJsEvaluator {
         override fun eval(script: String): String {
@@ -201,9 +213,33 @@ object RustCore {
         return !token.isNullOrBlank()
     }
 
+    /**
+     * Pushes the browser sign-in into the core when it changed. Returns whether
+     * a Google session is connected (its cookies are what signed-in playback
+     * needs — the TV sign-in is optional).
+     */
+    fun syncWebSession(): Boolean {
+        val session = runCatching { webSessionProvider?.invoke() }.getOrNull()
+        val cookies = session?.first
+        val pageId = session?.second
+        val key = cookies?.let { "$it\u0000${pageId.orEmpty()}" }
+        if (initialized && key != lastSyncedWebSession) {
+            runCatching { uniffi.rusttube_android_ffi.setWebSession(cookies, pageId) }
+                .onFailure { e -> Log.w(TAG, "setWebSession failed", e) }
+            lastSyncedWebSession = key
+        }
+        return !cookies.isNullOrBlank()
+    }
+
+    /** Syncs both sign-ins; true when either can authenticate a request. */
+    suspend fun syncAccount(): Boolean {
+        val web = syncWebSession()
+        return syncTvToken() || web
+    }
+
     suspend fun resolveStreams(videoId: String, forceRefresh: Boolean = false): FfiStreamInfo? = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext null
-        syncTvToken()
+        syncAccount()
         runCatching {
             if (forceRefresh) uniffi.rusttube_android_ffi.invalidateStream(videoId)
             uniffi.rusttube_android_ffi.resolveStreams(videoId)
