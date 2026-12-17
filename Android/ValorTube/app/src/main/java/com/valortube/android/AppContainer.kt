@@ -76,6 +76,7 @@ class AppContainer(val context: Context) {
         }
         // Rust core (stream resolution + SponsorBlock); best-effort, the
         // Kotlin/NewPipe paths stay as fallbacks when it is unavailable.
+        RustCore.tvTokenProvider = { account.tvAuth()?.token }
         scope.launch {
             RustCore.init(context, settings.current, effectiveRegion(settings.current))
             combine(settings.settings, deviceRegion) { s, device -> s to device }
@@ -98,6 +99,16 @@ class AppContainer(val context: Context) {
         scope.launch {
             settings.settings.map { listOf(it.preferredCodec, it.forceOriginalAudio, it.captionsByDefault, it.captionLanguage) }
                 .distinctUntilChanged().collect { player.applyTrackPreferences() }
+        }
+        scope.launch {
+            var seenInitial = false
+            account.tv.collect {
+                if (seenInitial) {
+                    RustCore.syncTvToken()
+                    youtube.clearDetailsCache()
+                }
+                seenInitial = true
+            }
         }
         // Signing in (either way) brings the account's subscriptions and history in; so does each start.
         scope.launch {

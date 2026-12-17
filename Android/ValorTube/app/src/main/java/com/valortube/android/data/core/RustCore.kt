@@ -1,14 +1,26 @@
 package com.valortube.android.data.core
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.javascriptengine.IsolateStartupParameters
+import androidx.javascriptengine.JavaScriptSandbox
 import com.valortube.android.data.prefs.AppSettings
 import com.valortube.android.data.prefs.SbCategory
 import com.valortube.android.data.services.Segment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.rusttube_android_ffi.AndroidCoreException
+import uniffi.rusttube_android_ffi.FfiJsEvaluator
 import uniffi.rusttube_android_ffi.FfiStreamInfo
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Bridge to the Rust core (`crates/rusttube-core`, built by
@@ -23,7 +35,124 @@ object RustCore {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    var tvTokenProvider: (suspend () -> String?)? = null
+
+    @Volatile
+    private var lastSyncedTvToken: String? = null
+
+    private object AndroidJsEvaluator : FfiJsEvaluator {
+        override fun eval(script: String): String {
+            val ctx = appContext ?: throw AndroidCoreException.RequestFailed("missing application context")
+            if (JavaScriptSandbox.isSupported()) {
+                try {
+                    return evalInSandbox(ctx, script)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "JavaScriptSandbox eval failed, falling back to WebView", e)
+                }
+            }
+            return try {
+                evalInWebView(ctx, script)
+            } catch (e: Throwable) {
+                throw AndroidCoreException.RequestFailed(e.message ?: e.toString())
+            }
+        }
+
+        private fun evalInSandbox(ctx: Context, script: String): String {
+            val startMs = System.currentTimeMillis()
+            val sandbox = JavaScriptSandbox.createConnectedInstanceAsync(ctx).get(15, TimeUnit.SECONDS)
+            var tmpFile: File? = null
+            var pfd: ParcelFileDescriptor? = null
+            try {
+                val params = IsolateStartupParameters().apply {
+                    if (sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
+                        setMaxHeapSizeBytes(128L * 1024 * 1024)
+                    }
+                    if (sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) {
+                        setMaxEvaluationReturnSizeBytes(8 * 1024 * 1024)
+                    }
+                }
+                val isolate = sandbox.createIsolate(params)
+                try {
+                    val future = if (sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_FROM_FD)) {
+                        tmpFile = File.createTempFile("jsc-", ".js", ctx.cacheDir).apply {
+                            writeText(script, Charsets.UTF_8)
+                        }
+                        pfd = ParcelFileDescriptor.open(tmpFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                        isolate.evaluateJavaScriptAsync(pfd)
+                    } else if (script.length < 512 * 1024) {
+                        isolate.evaluateJavaScriptAsync(script)
+                    } else {
+                        throw IllegalStateException("JS_FEATURE_EVALUATE_FROM_FD unsupported for large script")
+                    }
+                    val res = future.get(45, TimeUnit.SECONDS)
+                    Log.i(TAG, "JS challenge solved via JavaScriptSandbox in ${System.currentTimeMillis() - startMs}ms")
+                    return res
+                } finally {
+                    isolate.close()
+                }
+            } finally {
+                runCatching { pfd?.close() }
+                runCatching { tmpFile?.delete() }
+                sandbox.close()
+            }
+        }
+
+        private fun evalInWebView(ctx: Context, script: String): String {
+            val startMs = System.currentTimeMillis()
+            val future = CompletableFuture<String>()
+            val mainHandler = Handler(Looper.getMainLooper())
+            var webView: WebView? = null
+            val bridge = object {
+                @JavascriptInterface
+                fun getScript(): String = script
+
+                @JavascriptInterface
+                fun resolve(result: String) {
+                    future.complete(result)
+                }
+
+                @JavascriptInterface
+                fun reject(error: String) {
+                    future.completeExceptionally(IllegalStateException(error))
+                }
+            }
+            mainHandler.post {
+                try {
+                    val wv = WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.blockNetworkLoads = true
+                        addJavascriptInterface(bridge, "__vtJsc")
+                    }
+                    webView = wv
+                    val html = "<!doctype html><html><body><script>try{var __r=(0,eval)(__vtJsc.getScript());__vtJsc.resolve(typeof __r==='string'?__r:String(__r??''));}catch(e){__vtJsc.reject(String(e&&(e.stack||e.message)||e));}</script></body></html>"
+                    wv.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null)
+                } catch (t: Throwable) {
+                    future.completeExceptionally(t)
+                }
+            }
+            return try {
+                val res = future.get(45, TimeUnit.SECONDS)
+                Log.i(TAG, "JS challenge solved via WebView in ${System.currentTimeMillis() - startMs}ms")
+                res
+            } finally {
+                mainHandler.post {
+                    runCatching {
+                        webView?.stopLoading()
+                        webView?.removeJavascriptInterface("__vtJsc")
+                        webView?.destroy()
+                    }
+                }
+            }
+        }
+    }
+
     fun init(context: Context, s: AppSettings, resolvedRegion: String) {
+        appContext = context.applicationContext
         if (initialized) {
             applySettings(s, resolvedRegion)
             return
@@ -38,6 +167,9 @@ object RustCore {
                 regionOf(s, resolvedRegion),
                 s.forceOriginalAudio,
             )
+            runCatching {
+                uniffi.rusttube_android_ffi.setJsEvaluator(AndroidJsEvaluator)
+            }.onFailure { e -> Log.w(TAG, "setJsEvaluator failed, JS-challenged clients disabled", e) }
             initialized = true
             Log.i(TAG, "rusttube-core initialized")
         }.onFailure { e -> Log.w(TAG, "core init failed, Kotlin paths only", e) }
@@ -59,8 +191,19 @@ object RustCore {
             .onFailure { e -> Log.w(TAG, "invalidateStream($videoId) failed", e) }
     }
 
+    suspend fun syncTvToken(): Boolean {
+        val token = runCatching { tvTokenProvider?.invoke() }.getOrNull()
+        if (initialized && token != lastSyncedTvToken) {
+            runCatching { uniffi.rusttube_android_ffi.setTvAccessToken(token) }
+                .onFailure { e -> Log.w(TAG, "setTvAccessToken failed", e) }
+            lastSyncedTvToken = token
+        }
+        return !token.isNullOrBlank()
+    }
+
     suspend fun resolveStreams(videoId: String, forceRefresh: Boolean = false): FfiStreamInfo? = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext null
+        syncTvToken()
         runCatching {
             if (forceRefresh) uniffi.rusttube_android_ffi.invalidateStream(videoId)
             uniffi.rusttube_android_ffi.resolveStreams(videoId)

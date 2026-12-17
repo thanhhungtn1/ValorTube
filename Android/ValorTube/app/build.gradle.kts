@@ -165,6 +165,7 @@ dependencies {
     // Run .\build-rust.ps1 first to generate jniLibs + the uniffi bindings.
     // The @aar form is required so libjnidispatch.so is packaged.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+    implementation(libs.androidx.javascriptengine)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

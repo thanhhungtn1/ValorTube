@@ -148,6 +148,8 @@ class YouTubeRepository {
         detailsCache[id]?.takeIf { System.currentTimeMillis() - it.first < 4 * 3600_000L }?.second
     }
 
+    fun clearDetailsCache() = synchronized(detailsCache) { detailsCache.clear() }
+
     suspend fun video(id: String, forceRefresh: Boolean = false): VideoDetails {
         if (!forceRefresh) cachedDetails(id)?.let { return it }
         val details = try {
@@ -156,7 +158,8 @@ class YouTubeRepository {
                 mapDetails(id, info)
             }
         } catch (e: Exception) {
-            if (!shouldFallbackToCore(e)) throw e
+            val hasTvAuth = RustCore.syncTvToken()
+            if (!shouldFallbackToCore(e, hasTvAuth)) throw e
             val core = RustCore.resolveStreams(id, forceRefresh = forceRefresh) ?: throw e
             val channelUrl = if (core.channelId.isNotBlank()) "https://www.youtube.com/channel/${core.channelId}" else ""
             val avatar = if (channelUrl.isNotBlank()) {
@@ -423,7 +426,8 @@ class YouTubeRepository {
     }
 
     fun mapStream(item: StreamInfoItem): VideoItem? {
-        val id = runCatching { YoutubeStreamLinkHandlerFactory.getInstance().getId(item.url) }.getOrNull() ?: return null
+        val id = runCatching { YoutubeStreamLinkHandlerFactory.getInstance().getId(item.url) }.getOrNull()
+            ?: runCatching { extractVideoIdFallback(item.url) }.getOrNull() ?: return null
         val live = item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM
         val uploadedAt = epoch(item.uploadDate)
         return VideoItem(
@@ -442,6 +446,19 @@ class YouTubeRepository {
             isShort = item.isShortFormContent || item.url.contains("/shorts/"),
             verified = item.isUploaderVerified,
         )
+    }
+
+    /** Extracts a YouTube video ID from a URL when [YoutubeStreamLinkHandlerFactory.getId] rejects it
+     * (e.g. watch URLs that also carry a `list` parameter, which the factory treats as playlist URLs). */
+    private fun extractVideoIdFallback(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        // https://www.youtube.com/watch?v=VIDEO_ID[&list=...]
+        Regex("[?&]v=([a-zA-Z0-9_-]{11})(?:&|#|$)").find(url)?.groupValues?.get(1)?.let { return it }
+        // https://youtu.be/VIDEO_ID
+        Regex("youtu\\.be/([a-zA-Z0-9_-]{11})(?:/?[?#]|$)").find(url)?.groupValues?.get(1)?.let { return it }
+        // https://www.youtube.com/embed/VIDEO_ID
+        Regex("embed/([a-zA-Z0-9_-]{11})").find(url)?.groupValues?.get(1)?.let { return it }
+        return null
     }
 
     private fun epoch(d: DateWrapper?): Long? = runCatching { d?.instant?.toEpochMilli() }.getOrNull()
@@ -469,10 +486,10 @@ sealed interface ResolvedLink {
     data class Playlist(val url: String) : ResolvedLink
 }
 
-internal fun shouldFallbackToCore(e: Throwable): Boolean = when (e) {
+internal fun shouldFallbackToCore(e: Throwable, hasTvAuth: Boolean = false): Boolean = when (e) {
     is kotlinx.coroutines.CancellationException,
-    is AgeRestrictedContentException,
     is PrivateContentException -> false
+    is AgeRestrictedContentException -> hasTvAuth
     else -> true
 }
 
@@ -512,6 +529,7 @@ internal fun toMediaStream(f: FfiStreamFormat): MediaStream = MediaStream(
     initEnd = f.initEnd?.toInt() ?: -1,
     indexStart = f.indexStart?.toInt() ?: -1,
     indexEnd = f.indexEnd?.toInt() ?: -1,
+    audioSampleRate = if (f.isAudio) 48000 else 0,
     audioTrackId = f.audioLanguage,
     isOriginalAudio = f.audioDefault,
     language = f.audioLanguage,
@@ -530,7 +548,7 @@ internal fun mapCoreDetails(
     val muxedStreams = if (core.hlsOnly) emptyList() else core.formats.filter { it.isMuxed }.map(::toMediaStream)
     return VideoDetails(
         id = id,
-        title = core.title.ifBlank { id },
+        title = core.title.ifBlank { core.author }.ifBlank { id },
         description = core.description,
         descriptionIsHtml = false,
         channelName = core.author,

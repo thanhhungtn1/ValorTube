@@ -51,7 +51,8 @@ object DashManifest {
             sb.append("""<Role schemeIdUri="urn:mpeg:dash:role:2011" value="$role"/>""")
             first.audioTrackName?.let { sb.append("<Label>${esc(it)}</Label>") }
             streams.sortedByDescending { it.bitrate }.forEach { s ->
-                sb.append("""<Representation id="a${s.itag}-${setId}" codecs="${esc(s.codec)}" bandwidth="${s.bitrate.coerceAtLeast(1)}" audioSamplingRate="${s.audioSampleRate}">""")
+                val rateAttr = if (s.audioSampleRate > 0) """ audioSamplingRate="${s.audioSampleRate}"""" else ""
+                sb.append("""<Representation id="a${s.itag}-${setId}" codecs="${esc(s.codec)}" bandwidth="${s.bitrate.coerceAtLeast(1)}"$rateAttr>""")
                 sb.append("""<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="${s.audioChannels}"/>""")
                 segmentBase(sb, s)
                 sb.append("</Representation>")

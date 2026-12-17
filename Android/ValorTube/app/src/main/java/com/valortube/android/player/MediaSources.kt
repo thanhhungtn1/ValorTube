@@ -22,7 +22,9 @@ import java.io.ByteArrayInputStream
 /** Turns a [VideoDetails] into the best ExoPlayer [MediaSource] for it. */
 object MediaSources {
     val dataSourceFactory: DataSource.Factory by lazy {
-        OkHttpDataSource.Factory(Http.mediaClient).setUserAgent(Http.BROWSER_UA)
+        RetryingDataSourceFactory(
+            OkHttpDataSource.Factory(Http.mediaClient).setUserAgent(Http.BROWSER_UA),
+        )
     }
 
     fun metadata(d: VideoDetails): MediaMetadata = MediaMetadata.Builder()
@@ -103,6 +105,7 @@ object MediaSources {
             initEnd = f.initEnd?.toInt() ?: -1,
             indexStart = f.indexStart?.toInt() ?: -1,
             indexEnd = f.indexEnd?.toInt() ?: -1,
+            audioSampleRate = if (f.isAudio) 48000 else 0,
             audioTrackId = f.audioLanguage,
             isOriginalAudio = f.audioDefault,
             language = f.audioLanguage,

@@ -53,7 +53,11 @@
     <fields>;
     <init>(...);
 }
--keep class * extends com.sun.jna.Structure$ByValue { *; }
--keep class * extends com.sun.jna.Structure$ByReference { *; }
+-keep class * implements com.sun.jna.Structure$ByValue { *; }
+-keep class * implements com.sun.jna.Structure$ByReference { *; }
 -dontwarn java.awt.**
 -dontwarn com.sun.jna.**
+
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

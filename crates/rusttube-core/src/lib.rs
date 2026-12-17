@@ -15,6 +15,7 @@
 //! `setStartupProxy`/`setContentLocale` pre-init setters.
 
 pub mod http;
+pub mod jsc;
 pub mod json;
 pub mod services;
 pub mod streams;
@@ -51,6 +52,21 @@ impl Default for CoreConfig {
 }
 
 static CONFIG: RwLock<Option<CoreConfig>> = RwLock::new(None);
+static TV_TOKEN: RwLock<Option<String>> = RwLock::new(None);
+
+pub fn set_tv_access_token(token: Option<String>) {
+    let next = token.filter(|t| !t.is_empty());
+    let mut guard = TV_TOKEN.write().unwrap();
+    if *guard != next {
+        *guard = next;
+        drop(guard);
+        crate::streams::clear_cache();
+    }
+}
+
+pub fn tv_access_token() -> Option<String> {
+    TV_TOKEN.read().unwrap().clone()
+}
 
 /// Initializes (or updates) the core configuration and creates the
 /// data/cache directories. Safe to call repeatedly; later calls update

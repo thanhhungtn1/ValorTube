@@ -30,7 +30,9 @@ impl fmt::Display for AndroidCoreError {
 impl std::error::Error for AndroidCoreError {}
 
 fn err(e: anyhow::Error) -> AndroidCoreError {
-    AndroidCoreError::RequestFailed { reason: format!("{e:#}") }
+    AndroidCoreError::RequestFailed {
+        reason: format!("{e:#}"),
+    }
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -239,7 +241,9 @@ pub fn init_core(
         region,
         original_audio,
     })
-    .map_err(|e| AndroidCoreError::InitFailed { reason: format!("{e:#}") })?;
+    .map_err(|e| AndroidCoreError::InitFailed {
+        reason: format!("{e:#}"),
+    })?;
     Ok(rusttube_core::core_info().into())
 }
 
@@ -251,6 +255,26 @@ pub fn set_network_config(proxy: String, ipv4_only: bool) {
 #[uniffi::export]
 pub fn set_locale(language: String, region: String) {
     rusttube_core::set_locale(language, region);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait FfiJsEvaluator: Send + Sync {
+    fn eval(&self, script: String) -> Result<String, AndroidCoreError>;
+}
+
+#[uniffi::export]
+pub fn set_js_evaluator(evaluator: Box<dyn FfiJsEvaluator>) {
+    let evaluator: std::sync::Arc<dyn FfiJsEvaluator> = std::sync::Arc::from(evaluator);
+    rusttube_core::jsc::set_runner(move |script| {
+        evaluator
+            .eval(script.to_string())
+            .map_err(|e| anyhow::anyhow!("{e}"))
+    });
+}
+
+#[uniffi::export]
+pub fn set_tv_access_token(token: Option<String>) {
+    rusttube_core::set_tv_access_token(token);
 }
 
 #[uniffi::export]
@@ -292,7 +316,8 @@ pub fn sponsor_segments(
     server: String,
     categories: Vec<String>,
 ) -> Result<Vec<FfiSegment>, AndroidCoreError> {
-    let segs = rusttube_core::services::sponsor_segments(&video_id, &server, &categories).map_err(err)?;
+    let segs =
+        rusttube_core::services::sponsor_segments(&video_id, &server, &categories).map_err(err)?;
     Ok(segs
         .into_iter()
         .map(|s| FfiSegment {

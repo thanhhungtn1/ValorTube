@@ -400,6 +400,12 @@ class LogicTest {
                 org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException("age-restricted"),
             ),
         )
+        assertTrue(
+            com.valortube.android.data.shouldFallbackToCore(
+                org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException("age-restricted"),
+                hasTvAuth = true,
+            ),
+        )
         assertFalse(
             com.valortube.android.data.shouldFallbackToCore(
                 org.schabi.newpipe.extractor.exceptions.PrivateContentException("private"),
@@ -469,5 +475,149 @@ class LogicTest {
         )
         val source = com.valortube.android.player.MediaSources.build(details, audioOnly = false)
         assertTrue(source is androidx.media3.exoplayer.hls.HlsMediaSource)
+    }
+
+    @Test fun coreDetailsMappingProducesPlayableMuxedVideoDetails() {
+        val core = uniffi.rusttube_android_ffi.FfiStreamInfo(
+            id = "C_Wt5jFtOQs",
+            title = "Doraemon Ep 687",
+            author = "POPS Kids",
+            channelId = "UC1234567890123456789012",
+            lengthSecs = 1072uL,
+            viewCount = 50000uL,
+            description = "Episode 687",
+            isLive = false,
+            hlsUrl = null,
+            hlsOnly = false,
+            source = "tv_simply",
+            loudnessDb = -14.0,
+            originalLanguage = "vi",
+            defaultCaptionIndex = null,
+            formats = listOf(
+                uniffi.rusttube_android_ffi.FfiStreamFormat(
+                    itag = 18u,
+                    url = "https://rr1---sn.googlevideo.com/videoplayback?itag=18",
+                    mimeType = "video/mp4",
+                    codecs = "avc1.42001E, mp4a.40.2",
+                    bitrate = 500_000uL,
+                    width = 640u,
+                    height = 360u,
+                    fps = 24u,
+                    qualityLabel = "360p",
+                    audioLanguage = null,
+                    audioDefault = true,
+                    contentLength = null,
+                    isAudio = false,
+                    isMuxed = true,
+                    initStart = null,
+                    initEnd = null,
+                    indexStart = null,
+                    indexEnd = null,
+                ),
+            ),
+            captions = emptyList(),
+            storyboard = null,
+        )
+        val details = com.valortube.android.data.mapCoreDetails("C_Wt5jFtOQs", core)
+        assertEquals("Doraemon Ep 687", details.title)
+        assertEquals(null, details.hlsUrl)
+        assertTrue(details.videoStreams.isEmpty())
+        assertTrue(details.audioStreams.isEmpty())
+        assertEquals(1, details.muxedStreams.size)
+        assertEquals("360p", details.muxedStreams[0].qualityLabel)
+        val source = com.valortube.android.player.MediaSources.build(details, audioOnly = false)
+        assertTrue(source is androidx.media3.exoplayer.source.ProgressiveMediaSource)
+    }
+
+    @Test fun coreAdaptiveFormatsBuildDashMediaSource() {
+        val core = uniffi.rusttube_android_ffi.FfiStreamInfo(
+            id = "C_Wt5jFtOQs",
+            title = "Doraemon Ep 687",
+            author = "POPS Kids",
+            channelId = "UC1234567890123456789012",
+            lengthSecs = 1072uL,
+            viewCount = 50000uL,
+            description = "Episode 687",
+            isLive = false,
+            hlsUrl = null,
+            hlsOnly = false,
+            source = "tv-account",
+            loudnessDb = -14.0,
+            originalLanguage = "vi",
+            defaultCaptionIndex = null,
+            formats = listOf(
+                uniffi.rusttube_android_ffi.FfiStreamFormat(
+                    itag = 137u,
+                    url = "https://rr1---sn.googlevideo.com/videoplayback?itag=137",
+                    mimeType = "video/mp4",
+                    codecs = "avc1.640028",
+                    bitrate = 2_500_000uL,
+                    width = 1920u,
+                    height = 1080u,
+                    fps = 24u,
+                    qualityLabel = "1080p",
+                    audioLanguage = null,
+                    audioDefault = true,
+                    contentLength = 175_449_001uL,
+                    isAudio = false,
+                    isMuxed = false,
+                    initStart = 0uL,
+                    initEnd = 740uL,
+                    indexStart = 741uL,
+                    indexEnd = 3256uL,
+                ),
+                uniffi.rusttube_android_ffi.FfiStreamFormat(
+                    itag = 136u,
+                    url = "https://rr1---sn.googlevideo.com/videoplayback?itag=136",
+                    mimeType = "video/mp4",
+                    codecs = "avc1.4D401F",
+                    bitrate = 1_200_000uL,
+                    width = 1280u,
+                    height = 720u,
+                    fps = 24u,
+                    qualityLabel = "720p",
+                    audioLanguage = null,
+                    audioDefault = true,
+                    contentLength = 90_000_000uL,
+                    isAudio = false,
+                    isMuxed = false,
+                    initStart = 0uL,
+                    initEnd = 740uL,
+                    indexStart = 741uL,
+                    indexEnd = 3256uL,
+                ),
+                uniffi.rusttube_android_ffi.FfiStreamFormat(
+                    itag = 140u,
+                    url = "https://rr1---sn.googlevideo.com/videoplayback?itag=140",
+                    mimeType = "audio/mp4",
+                    codecs = "mp4a.40.2",
+                    bitrate = 128_000uL,
+                    width = 0u,
+                    height = 0u,
+                    fps = 0u,
+                    qualityLabel = "",
+                    audioLanguage = "vi",
+                    audioDefault = true,
+                    contentLength = 17_344_388uL,
+                    isAudio = true,
+                    isMuxed = false,
+                    initStart = 0uL,
+                    initEnd = 631uL,
+                    indexStart = 632uL,
+                    indexEnd = 1900uL,
+                ),
+            ),
+            captions = emptyList(),
+            storyboard = null,
+        )
+        val details = com.valortube.android.data.mapCoreDetails("C_Wt5jFtOQs", core)
+        assertEquals(2, details.videoStreams.size)
+        assertEquals(1, details.audioStreams.size)
+        assertTrue(details.videoStreams.all { it.hasIndex })
+        assertTrue(details.audioStreams.all { it.hasIndex })
+        val fromCore = com.valortube.android.player.MediaSources.buildFromCore(details, core, audioOnly = false)
+        assertTrue(fromCore is androidx.media3.exoplayer.dash.DashMediaSource)
+        val fromDetails = com.valortube.android.player.MediaSources.build(details, audioOnly = false)
+        assertTrue(fromDetails is androidx.media3.exoplayer.dash.DashMediaSource)
     }
 }
