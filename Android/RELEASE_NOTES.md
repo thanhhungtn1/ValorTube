@@ -1,3 +1,23 @@
+## Valor Tube for Android 1.0.6
+
+Download **ValorTube-Android-1.0.6.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.5` can update in place via *Settings › About › Updates* or by installing the APK directly.
+
+### Fixed
+- **Made for Kids & age-restricted playback with the Google sign-in**
+  - Signed-in playback now also uses the Google session's cookies, so Made for Kids videos resolve to their full-quality streams instead of the 360p fallback — the TV sign-in is no longer required for this.
+  - Added a signed-in web HLS path (144p–1080p, no PO token) alongside the existing TV sign-in path; age-restricted videos are retried when either sign-in is connected.
+- **Watch history not recorded / not synced**
+  - Fixed the TV sign-in's watch-history reporter: its player request now sends the correct `TVHTML5` client and YouTube's `signatureTimestamp`. Without them YouTube answered `UNPLAYABLE` and returned no tracking URLs, so no playback was ever recorded to the account's history.
+  - History is now also reported for the Google (browser) sign-in, as youtube.com's own web player, and the account's history is imported on sync as before.
+
+### Added
+- **Watch later sync**
+  - The account's Watch later playlist is imported on sync, in YouTube's order, keeping videos saved on this device while offline.
+  - Saving or removing Watch later (phone menu, watch page and TV Save button) updates the account's YouTube playlist too; if YouTube refuses, the local change is kept and the message says so.
+
+### Changed
+- Account sync now also brings Watch later in, mentions it in the result, and runs whenever a sign-in is added or changes (it previously ran only on a signed-out → signed-in flip).
+
 ## Valor Tube for Android 1.0.5
 
 Download **ValorTube-Android-1.0.5.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.4` can update in place via *Settings › About › Updates* or by installing the APK directly.
