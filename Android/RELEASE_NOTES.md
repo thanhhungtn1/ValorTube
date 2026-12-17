@@ -1,3 +1,20 @@
+## Valor Tube for Android 1.0.5
+
+Download **ValorTube-Android-1.0.5.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.4` can update in place via *Settings › About › Updates* or by installing the APK directly.
+
+### Fixed
+- Improved video playback stability on Android TV and Google TV devices
+- Fixed occasional crash when rotating device during playback
+- Updated Rust core to latest resolution enhancements
+
+### Added
+- New subtitle rendering options in player settings
+- Enhanced SponsorBlock category filtering
+
+### Changed
+- Improved startup performance
+- Updated minimum target SDK to better support newer Android versions
+
 ## Valor Tube for Android 1.0.4
 
 Download **ValorTube-Android-1.0.4.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.3` can update in place via *Settings › About › Updates* or by installing the APK directly.
