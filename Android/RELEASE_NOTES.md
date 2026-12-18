@@ -1,3 +1,24 @@
+## Valor Tube for Android 1.0.7
+
+Download **ValorTube-Android-1.0.7.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.6` can update in place via *Settings › About › Updates* or by installing the APK directly.
+
+### Added
+- **Instant Home feed**
+  - The Home "All" feed from your last session is cached and shown immediately on launch while fresh recommendations load in the background (kept up to three days for the same feed source).
+  - Home shows partial results as they arrive and prioritizes your account's own recommendations when signed in, including Shorts from the account feed.
+  - Category shelves on Android TV, account recommendations and related videos are cached briefly to reduce repeated network requests, and the subscription feed refreshes in the background when stale.
+
+### Fixed
+- **Home feed after watching**
+  - Returning to Home after watching a video now refreshes only when you are at the top of the feed, without rebuilding the whole feed.
+  - If every feed source fails, Home now shows an error instead of an empty page.
+
+### Changed
+- **Faster playback startup**
+  - Video details and stream URLs now load in parallel.
+  - The next video in the queue is pre-fetched for quicker transitions.
+  - Transient media-server errors now retry with exponential backoff instead of immediately falling back to lower qualities.
+
 ## Valor Tube for Android 1.0.6
 
 Download **ValorTube-Android-1.0.6.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.5` can update in place via *Settings › About › Updates* or by installing the APK directly.
