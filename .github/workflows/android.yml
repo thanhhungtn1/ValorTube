@@ -3,9 +3,9 @@ name: Android
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: ["main"]
-    paths: ["Android/**", "crates/**", ".github/workflows/android.yml"]
+  # Checks run on pull requests and releases (android-release.yml calls this
+  # workflow on android-v* tags). Commits pushed straight to main don't trigger
+  # the full Android build.
   pull_request:
     paths: ["Android/**", "crates/**", ".github/workflows/android.yml"]
 
