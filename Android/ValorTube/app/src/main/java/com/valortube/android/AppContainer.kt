@@ -35,6 +35,13 @@ class AppContainer(val context: Context) {
     val db = AppDatabase.build(context)
     val youtube = YouTubeRepository()
     val account = com.valortube.android.data.account.AccountRepository(secureStore(context))
+    val homeCache = com.valortube.android.data.HomeFeedCache(context)
+    val personalFeed by lazy {
+        com.valortube.android.data.PersonalFeed(
+            db, account,
+            search = { q -> youtube.search(q, com.valortube.android.data.SearchFilter.Videos).items },
+        )
+    }
     val library = LibraryRepository(db, settings)
     val feed = FeedRepository(db, youtube)
     val sponsorBlock = SponsorBlock()

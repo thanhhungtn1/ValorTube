@@ -9,7 +9,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,32 +29,54 @@ class FeedRepository(
 
     /** When the feed was last refreshed in this process, so tabs don't refetch on every visit. */
     @Volatile var lastRefresh = 0L
+    @Volatile var refreshing = false
+        private set
+    private val lock = Mutex()
+
+    /** Refreshes in the background when the local subscription feed is older than [maxAgeMs]. */
+    suspend fun refreshIfStale(maxAgeMs: Long = 60 * 60_000L): Int? {
+        if (refreshing) return null
+        return lock.withLock {
+            if (refreshing) return@withLock null
+            if (db.subscriptions().list().isEmpty()) return@withLock null
+            if (lastRefresh != 0L && System.currentTimeMillis() - lastRefresh < maxAgeMs) return@withLock null
+            refreshLocked()
+        }
+    }
 
     /** Refreshes every subscribed channel, [parallel] at a time. Returns the number that failed. */
-    suspend fun refresh(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int = coroutineScope {
-        val subs = db.subscriptions().list()
-        val gate = Semaphore(8)
-        val done = AtomicInteger()
-        val failed = AtomicInteger()
-        onProgress(0, subs.size)
-        subs.map { sub ->
-            async {
-                gate.withPermit {
-                    runCatching { yt.channelFeed(sub.channelUrl) }
-                        .onSuccess { items ->
-                            db.feed().upsert(items.map {
-                                FeedVideo(it.id, sub.channelUrl, sub.name, it.title, it.thumbnail, it.durationSec,
-                                    it.viewCount, it.uploadedAt ?: 0L, it.isShort)
-                            })
-                        }
-                        .onFailure { failed.incrementAndGet() }
-                    onProgress(done.incrementAndGet(), subs.size)
+    suspend fun refresh(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int =
+        lock.withLock { refreshLocked(onProgress) }
+
+    private suspend fun refreshLocked(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): Int = coroutineScope {
+        refreshing = true
+        try {
+            val subs = db.subscriptions().list()
+            val gate = Semaphore(8)
+            val done = AtomicInteger()
+            val failed = AtomicInteger()
+            onProgress(0, subs.size)
+            subs.map { sub ->
+                async {
+                    gate.withPermit {
+                        runCatching { yt.channelFeed(sub.channelUrl) }
+                            .onSuccess { items ->
+                                db.feed().upsert(items.map {
+                                    FeedVideo(it.id, sub.channelUrl, sub.name, it.title, it.thumbnail, it.durationSec,
+                                        it.viewCount, it.uploadedAt ?: 0L, it.isShort)
+                                })
+                            }
+                            .onFailure { failed.incrementAndGet() }
+                        onProgress(done.incrementAndGet(), subs.size)
+                    }
                 }
-            }
-        }.awaitAll()
-        db.feed().pruneOlderThan(System.currentTimeMillis() - 120L * 86_400_000)
-        lastRefresh = System.currentTimeMillis()
-        failed.get()
+            }.awaitAll()
+            db.feed().pruneOlderThan(System.currentTimeMillis() - 120L * 86_400_000)
+            lastRefresh = System.currentTimeMillis()
+            failed.get()
+        } finally {
+            refreshing = false
+        }
     }
 
     companion object {

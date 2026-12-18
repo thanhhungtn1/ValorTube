@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlin.math.min
 
 @Immutable
@@ -243,6 +245,16 @@ class PlayerManager(
         if (index !in q.indices) return
         _state.update { it.copy(queueIndex = index) }
         load(q[index], null)
+        // OPTIMIZATION: Pre-fetch the next video after this one
+        if (index + 1 < q.size) {
+            scope.launch {
+                try {
+                    RustCore.resolveStreams(q[index + 1].id)
+                } catch (e: Exception) {
+                    // Ignore pre-fetch failures
+                }
+            }
+        }
     }
 
     fun addToQueue(video: VideoItem, next: Boolean) {
@@ -353,7 +365,11 @@ class PlayerManager(
         _progress.value = Progress(durationMs = video.durationSec * 1000)
         loadJob = scope.launch {
             try {
-                val details = yt.video(video.id)
+                // OPTIMIZATION: Run video details fetch and stream resolution in parallel
+                val detailsDeferred = async { yt.video(video.id) }
+                val coreDeferred = async { RustCore.resolveStreams(video.id) }
+
+                val details = detailsDeferred.await()
                 val sbJob = if (s.sbEnabled && !details.isLive) scope.launch { loadSegments(details.id) } else null
                 _state.update { it.copy(details = details, current = mergeItem(video, details)) }
                 val start = startMs?.takeIf { it > 0 }
@@ -363,13 +379,36 @@ class PlayerManager(
                 // Rust core first (stream resolution incl. the visionOS
                 // HLS path); the NewPipeExtractor formats in
                 // `details` stay as the fallback inside prepare().
-                val core = RustCore.resolveStreams(details.id)
+                val core = coreDeferred.await()
                 prepare(details, start, core)
                 applySpeed(details.channelUrl)
                 sbJob?.join()
+
+                // OPTIMIZATION: Pre-fetch next video in queue for faster autoplay/next
+                prefetchNextVideo()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.update { it.copy(loading = false, error = friendlyError(e)) }
+            }
+        }
+    }
+
+    /** Pre-fetches the next video in the queue (if any) for faster transitions. */
+    private fun prefetchNextVideo() {
+        val s = _state.value
+        val nextVideo = if (s.queueIndex < s.queue.lastIndex) {
+            s.queue[s.queueIndex + 1]
+        } else if (settings.current.autoplayNext && s.upNext != null) {
+            s.upNext!!
+        } else {
+            return
+        }
+        scope.launch {
+            // Only pre-fetch streams, not full details (lighter)
+            try {
+                RustCore.resolveStreams(nextVideo.id)
+            } catch (e: Exception) {
+                // Ignore pre-fetch failures
             }
         }
     }
@@ -412,7 +451,15 @@ class PlayerManager(
         val pos = player.currentPosition.takeIf { it > 0 }
         scope.launch {
             RustCore.invalidateStream(cur.id)
-            runCatching { yt.video(cur.id, forceRefresh = true) }
+            // OPTIMIZATION: Parallel refresh of details and streams
+            val detailsDeferred = async { yt.video(cur.id, forceRefresh = true) }
+            val coreDeferred = async { RustCore.resolveStreams(cur.id, forceRefresh = true) }
+            try {
+                detailsDeferred.await()
+                coreDeferred.await()
+            } catch (e: Exception) {
+                // Ignore, load() will handle errors
+            }
             load(cur, pos)
         }
     }
@@ -426,8 +473,11 @@ class PlayerManager(
             scope.launch {
                 try {
                     RustCore.invalidateStream(d.id)
-                    val fresh = yt.video(d.id, forceRefresh = true)
-                    val core = RustCore.resolveStreams(fresh.id)
+                    // OPTIMIZATION: Parallel refresh
+                    val freshDeferred = async { yt.video(d.id, forceRefresh = true) }
+                    val coreDeferred = async { RustCore.resolveStreams(d.id, forceRefresh = true) }
+                    val fresh = freshDeferred.await()
+                    val core = coreDeferred.await()
                     _state.update { it.copy(details = fresh) }
                     prepare(fresh, pos, core)
                 } catch (e: Exception) {
@@ -481,6 +531,17 @@ class PlayerManager(
         val nextVideo = s.upNext ?: return
         _state.update { it.copy(queue = it.queue + nextVideo, queueIndex = it.queue.size) }
         load(nextVideo, null)
+        // OPTIMIZATION: Pre-fetch the next video after this one
+        val newState = _state.value
+        if (newState.upNext != null) {
+            scope.launch {
+                try {
+                    RustCore.resolveStreams(newState.upNext!!.id)
+                } catch (e: Exception) {
+                    // Ignore pre-fetch failures
+                }
+            }
+        }
     }
 
     fun previous() {

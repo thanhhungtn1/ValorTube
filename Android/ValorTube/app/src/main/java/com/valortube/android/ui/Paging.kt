@@ -29,17 +29,29 @@ class Pager<T>(
     private val first: suspend () -> PagedResult<T>,
     private val more: suspend (Page) -> PagedResult<T>,
     private val dedupeKey: (T) -> Any = { it as Any },
+    private val cached: (suspend () -> List<T>?)? = null,
 ) {
     private val _state = MutableStateFlow(ListState<T>())
     val state: StateFlow<ListState<T>> = _state.asStateFlow()
     private var next: Page? = null
     private var job: Job? = null
+    private var previewing = false
 
     fun load(refresh: Boolean = false) {
-        if (!refresh && (_state.value.loaded || _state.value.loading)) return
+        val cur = _state.value
+        if (!refresh && (cur.loading || cur.loaded || job?.isActive == true)) return
         job?.cancel()
+        previewing = false
         _state.update { it.copy(loading = !refresh || it.items.isEmpty(), refreshing = refresh && it.items.isNotEmpty(), error = null, moreError = null) }
         job = scope.launch {
+            var seeded = false
+            if (!refresh && _state.value.items.isEmpty() && cached != null) {
+                val seed = runCatching { cached() }.getOrNull().orEmpty().distinctBy(dedupeKey)
+                if (seed.isNotEmpty()) {
+                    seeded = true
+                    _state.value = ListState(items = seed, loaded = true, refreshing = true)
+                }
+            }
             try {
                 val r = first()
                 next = r.nextPage
@@ -50,8 +62,23 @@ class Pager<T>(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, refreshing = false, error = describe(e)) }
+                if (seeded) _state.update { it.copy(loading = false, refreshing = false) }
+                else _state.update { it.copy(loading = false, refreshing = false, error = describe(e)) }
             }
+        }
+    }
+
+    /**
+     * Shows a partial first page while the rest of its sources are still loading
+     * (ignored once a cache or a full page is on screen).
+     */
+    fun preview(items: List<T>) {
+        if (items.isEmpty()) return
+        _state.update { st ->
+            if (st.loading && (previewing || st.items.isEmpty())) {
+                previewing = true
+                st.copy(items = items.distinctBy(dedupeKey), loaded = true)
+            } else st
         }
     }
 

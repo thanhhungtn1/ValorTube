@@ -152,10 +152,24 @@ object YouTubeWeb {
 
     /** A watch page's related videos (its "Up next" column): far cheaper than a full video lookup. */
     suspend fun related(videoId: String): List<ContentItem> {
+        val key = "${InnerTube.language}|${InnerTube.region}|$videoId"
+        val now = System.currentTimeMillis()
+        synchronized(relatedCacheLock) {
+            relatedCache[key]?.takeIf { now - it.first < RELATED_CACHE_TTL_MS }?.let { return it.second }
+        }
         val r = InnerTube.call("next") { put("videoId", videoId) }
         val column = J.at(r, "/contents/twoColumnWatchNextResults/secondaryResults") ?: return emptyList()
-        return Items.collect(column).items
+        val items = Items.collect(column).items
+        if (items.isNotEmpty()) synchronized(relatedCacheLock) {
+            relatedCache[key] = now to items
+            while (relatedCache.size > 64) relatedCache.remove(relatedCache.keys.first())
+        }
+        return items
     }
+
+    private const val RELATED_CACHE_TTL_MS = 2 * 60 * 60 * 1000L
+    private val relatedCacheLock = Any()
+    private val relatedCache = LinkedHashMap<String, Pair<Long, List<ContentItem>>>()
 
     /** A channel's avatar, from its page header. */
     suspend fun channelAvatar(channelUrl: String): String? {

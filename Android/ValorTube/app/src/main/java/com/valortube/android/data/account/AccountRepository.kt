@@ -265,14 +265,33 @@ class AccountRepository(private val store: SecureStore) {
 
     /**
      * The account's own home feed (YouTube's recommendations for it): the browser session's,
-     * which carries channel avatars, else the TV sign-in's.
+     * which carries channel avatars, else the TV sign-in's. The first pages (and refreshes
+     * within a few minutes) come from a small in-memory cache so a Home refresh doesn't
+     * re-browse YouTube just because a video was watched.
      */
     suspend fun homeFeed(continuation: String? = null): ItemPage? {
         val (client, auth) = historyReader() ?: return null
+        val reader = when (auth) {
+            is InnerTubeAuth.Cookies -> "web:${stored.web?.account?.name.orEmpty()}"
+            is InnerTubeAuth.Bearer -> "tv:${stored.tv?.account?.name.orEmpty()}"
+        }
+        val key = "$reader|${InnerTube.language}|${InnerTube.region}|${continuation.orEmpty()}"
+        val now = now()
+        synchronized(homeFeedCacheLock) {
+            homeFeedCache[key]?.takeIf { now - it.first < HOME_FEED_CACHE_TTL_MS }?.let { return it.second }
+        }
         val r = InnerTube.call("browse", client, auth) { if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch") }
         val page = Items.collect(r)
-        return ItemPage(page.items.filter { it is VideoItem && !it.isShort && it.channelName.isNotEmpty() }, page.continuation)
+        val result = ItemPage(page.items.filter { it is VideoItem && (it.isShort || it.channelName.isNotEmpty()) }, page.continuation)
+        synchronized(homeFeedCacheLock) {
+            homeFeedCache[key] = now to result
+            while (homeFeedCache.size > 8) homeFeedCache.remove(homeFeedCache.keys.first())
+        }
+        return result
     }
+
+    private val homeFeedCacheLock = Any()
+    private val homeFeedCache = LinkedHashMap<String, Pair<Long, ItemPage>>()
 
     /** History is read from the browser session when there is one (what youtube.com shows), else the TV sign-in. */
     private suspend fun historyReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
@@ -415,6 +434,7 @@ class AccountRepository(private val store: SecureStore) {
     private fun now() = System.currentTimeMillis()
 
     companion object {
+        const val HOME_FEED_CACHE_TTL_MS = 5 * 60_000L
         // The public OAuth client of YouTube's TV app (the one SmartTube and the desktop app use).
         private const val CLIENT_ID = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
         private const val CLIENT_SECRET = "SboVhoG9s0rNafixCSGGKXAT"

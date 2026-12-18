@@ -100,10 +100,15 @@ class YouTubeRepository {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, VideoDetails>>?) = size > 40
     }
     private val channelAvatarCache = ConcurrentHashMap<String, String>()
+    private val kioskCache = ConcurrentHashMap<Kiosk, Pair<Long, PagedResult<ContentItem>>>()
+    private val exploreCache = ConcurrentHashMap<String, Pair<Long, com.valortube.android.data.innertube.ShelfPage>>()
+    private val feedCacheTtlMs = 15 * 60_000L
 
     fun setLocale(language: String, country: String) {
         val loc = if (language.isBlank()) Localization.DEFAULT else Localization.fromLocalizationCode(language).orElse(Localization.DEFAULT)
         NewPipe.setupLocalization(loc, if (country.isBlank()) ContentCountry.DEFAULT else ContentCountry(country))
+        kioskCache.clear()
+        exploreCache.clear()
     }
 
     suspend fun search(query: String, filter: SearchFilter): PagedResult<ContentItem> = io {
@@ -119,23 +124,34 @@ class YouTubeRepository {
     }
 
     /** An Explore category channel's shelves (see [Explore]). */
-    suspend fun exploreShelves(channelId: String): List<com.valortube.android.data.innertube.Shelf> = io {
-        com.valortube.android.data.innertube.YouTubeWeb.exploreShelves(channelId)
-    }
+    suspend fun exploreShelves(channelId: String): List<com.valortube.android.data.innertube.Shelf> =
+        exploreShelvesPage(channelId).shelves
 
     /** A paginated Explore category channel's shelves and continuation token. */
-    suspend fun exploreShelvesPage(channelId: String, continuation: String? = null): com.valortube.android.data.innertube.ShelfPage = io {
-        com.valortube.android.data.innertube.YouTubeWeb.exploreShelvesPage(channelId, continuation)
+    suspend fun exploreShelvesPage(channelId: String, continuation: String? = null): com.valortube.android.data.innertube.ShelfPage {
+        if (continuation == null) {
+            exploreCache[channelId]?.takeIf { System.currentTimeMillis() - it.first < feedCacheTtlMs }?.let { return it.second }
+        }
+        val page = io { com.valortube.android.data.innertube.YouTubeWeb.exploreShelvesPage(channelId, continuation) }
+        if (continuation == null && page.shelves.isNotEmpty()) {
+            exploreCache[channelId] = System.currentTimeMillis() to page
+        }
+        return page
     }
 
     suspend fun suggestions(query: String): List<String> = io {
         if (query.isBlank()) emptyList() else yt.suggestionExtractor.suggestionList(query)
     }
 
-    suspend fun kiosk(kiosk: Kiosk): PagedResult<ContentItem> = io {
-        val url = yt.kioskList.getListLinkHandlerFactoryByType(kiosk.id).fromId(kiosk.id).url
-        val info = KioskInfo.getInfo(yt, url)
-        PagedResult(info.relatedItems.mapNotNull(::mapItem), info.nextPage)
+    suspend fun kiosk(kiosk: Kiosk): PagedResult<ContentItem> {
+        kioskCache[kiosk]?.takeIf { System.currentTimeMillis() - it.first < feedCacheTtlMs }?.let { return it.second }
+        val result = io {
+            val url = yt.kioskList.getListLinkHandlerFactoryByType(kiosk.id).fromId(kiosk.id).url
+            val info = KioskInfo.getInfo(yt, url)
+            PagedResult(info.relatedItems.mapNotNull(::mapItem), info.nextPage)
+        }
+        if (result.items.isNotEmpty()) kioskCache[kiosk] = System.currentTimeMillis() to result
+        return result
     }
 
     suspend fun kioskMore(kiosk: Kiosk, page: Page): PagedResult<ContentItem> = io {

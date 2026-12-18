@@ -15,11 +15,15 @@ import java.io.IOException
  * excludes higher qualities, so the initial automatic selection cascades all the
  * way down to the lowest stream (144p). Retrying the exact same request here lets
  * the chosen format succeed without the track selector ever seeing an error.
+ *
+ * Uses exponential backoff: 100ms, 200ms, 400ms, 800ms, 1600ms... (capped at 5s)
+ * This recovers faster than fixed 600ms delays while still being gentle on the CDN.
  */
 class RetryingDataSource(
     private val delegate: DataSource,
     private val maxRetries: Int = DEFAULT_MAX_RETRIES,
-    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
+    private val baseDelayMs: Long = DEFAULT_BASE_DELAY_MS,
+    private val maxDelayMs: Long = DEFAULT_MAX_DELAY_MS,
 ) : DataSource {
     override fun addTransferListener(transferListener: TransferListener) {
         delegate.addTransferListener(transferListener)
@@ -43,8 +47,10 @@ class RetryingDataSource(
                 if (e.responseCode != 403 || attempt >= maxRetries) throw e
                 attempt++
                 runCatching { delegate.close() }
+                // Exponential backoff: baseDelayMs * 2^(attempt-1), capped at maxDelayMs
+                val delay = (baseDelayMs * (1L shl (attempt - 1))).coerceAtMost(maxDelayMs)
                 try {
-                    Thread.sleep(retryDelayMs)
+                    Thread.sleep(delay)
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw IOException("Interrupted while waiting to retry HTTP 403", interrupted)
@@ -63,16 +69,18 @@ class RetryingDataSource(
 
     companion object {
         private const val TAG = "RetryingDataSource"
-        const val DEFAULT_MAX_RETRIES = 12
-        const val DEFAULT_RETRY_DELAY_MS = 600L
+        const val DEFAULT_MAX_RETRIES = 10  // Reduced from 12 since backoff grows
+        const val DEFAULT_BASE_DELAY_MS = 100L  // Start at 100ms
+        const val DEFAULT_MAX_DELAY_MS = 5000L  // Cap at 5 seconds
     }
 }
 
 class RetryingDataSourceFactory(
     private val delegateFactory: DataSource.Factory,
     private val maxRetries: Int = RetryingDataSource.DEFAULT_MAX_RETRIES,
-    private val retryDelayMs: Long = RetryingDataSource.DEFAULT_RETRY_DELAY_MS,
+    private val baseDelayMs: Long = RetryingDataSource.DEFAULT_BASE_DELAY_MS,
+    private val maxDelayMs: Long = RetryingDataSource.DEFAULT_MAX_DELAY_MS,
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource =
-        RetryingDataSource(delegateFactory.createDataSource(), maxRetries, retryDelayMs)
+        RetryingDataSource(delegateFactory.createDataSource(), maxRetries, baseDelayMs, maxDelayMs)
 }

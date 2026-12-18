@@ -106,14 +106,31 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     val progress = c.library.progress.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    private val personal get() = c.personalFeed
+    private var pendingWatchRefresh: String? = null
+
+    init {
+        // Keep "fresh uploads" and the personal Home feed current without blocking first paint.
+        viewModelScope.launch { runCatching { c.feed.refreshIfStale() } }
+    }
+
     fun pager(tab: HomeTab): Pager<ContentItem> = pagers.getOrPut(tab) {
         when (tab) {
-            HomeTab.ForYou -> Pager(
-                viewModelScope,
-                first = { forYou().let { PagedResult(it, morePage()) } },
-                more = { personal.next().let { PagedResult(it, morePage()) } },
-                dedupeKey = { it.key },
-            )
+            HomeTab.ForYou -> {
+                lateinit var pager: Pager<ContentItem>
+                pager = Pager(
+                    viewModelScope,
+                    first = {
+                        val source = feedSource()
+                        forYou { pager.preview(it) }.also { if (it.isNotEmpty()) c.homeCache.save(it, source) }
+                            .let { PagedResult(it, morePage()) }
+                    },
+                    more = { personal.next().let { PagedResult(it, morePage()) } },
+                    dedupeKey = { it.key },
+                    cached = { c.homeCache.load(feedSource()) },
+                )
+                pager
+            }
             HomeTab.Recent -> Pager(viewModelScope, first = { PagedResult(recent(), null) }, more = { PagedResult(emptyList(), null) }, dedupeKey = { it.key })
             is HomeTab.Topic -> {
                 var usingSearch = false
@@ -145,10 +162,15 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    private val personal = com.valortube.android.data.PersonalFeed(
-        c.db, c.account,
-        search = { q -> c.youtube.search(q, SearchFilter.Videos).items },
-    )
+    private fun feedSource(): String {
+        val s = c.settings.current
+        if (s.homeFeed == "subscriptions") return "subs"
+        return when {
+            c.account.webAuth() != null -> "web"
+            c.account.signedIn -> "account"
+            else -> "local"
+        }
+    }
 
     /**
      * Rebuilds "All" when something new was watched since it was built (like YouTube's Home after
@@ -159,27 +181,39 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         val st = pager.state.value
         if (!st.loaded || st.loading || st.refreshing) return
         val g = gridStates[HomeTab.ForYou]
-        if (g != null && g.firstVisibleItemIndex > 2) return
+        if (g != null && g.firstVisibleItemIndex > 1) return
+        if (c.settings.current.homeFeed == "subscriptions") return
         viewModelScope.launch {
             val latest = c.db.history().recent(1).firstOrNull()?.videoId
-            if (latest != null && latest != personal.builtFrom && c.settings.current.homeFeed != "subscriptions") pager.load(refresh = true)
+            if (latest != null && latest != personal.builtFrom) {
+                pendingWatchRefresh = latest
+                pager.load(refresh = true)
+            }
         }
     }
 
     private fun morePage(): org.schabi.newpipe.extractor.Page? =
         if (personal.hasMore) org.schabi.newpipe.extractor.Page("streamtube:home") else null
 
-    private suspend fun forYou(): List<ContentItem> {
+    private suspend fun forYou(onPartial: ((List<ContentItem>) -> Unit)? = null): List<ContentItem> {
         val s = c.settings.current
         if (s.homeFeed == "subscriptions") {
             val feed = c.db.feed().latest(200)
             if (feed.isNotEmpty()) {
                 val avatars = c.db.subscriptions().list().associate { it.channelUrl to it.avatar }
-                return feed.map { it.toVideo(avatars[it.channelUrl]) }
+                val items = feed.map { it.toVideo(avatars[it.channelUrl]) }
+                onPartial?.let { runCatching { it(items) } }
+                return items
             }
         }
         // What the user watched and searched for leads, mixed with the account's recommendations.
-        val mine = personal.first()
+        val watchRefresh = pendingWatchRefresh
+        pendingWatchRefresh = null
+        val mine = if (watchRefresh != null) {
+            personal.refreshAfterWatch(watchRefresh, onPartial)
+        } else {
+            personal.first(onPartial)
+        }
         if (mine.size >= 8) return mine
         // New install or little history: YouTube's popular feeds, interleaved.
         val mix = if (mine.isEmpty()) popularMix() else runCatching { popularMix() }.getOrDefault(emptyList())

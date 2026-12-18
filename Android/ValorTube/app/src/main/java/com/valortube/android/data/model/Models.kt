@@ -1,6 +1,7 @@
 package com.valortube.android.data.model
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
 import org.schabi.newpipe.extractor.Page
 
 @Immutable
@@ -9,6 +10,7 @@ sealed interface ContentItem {
 }
 
 @Immutable
+@Serializable
 data class VideoItem(
     val id: String,
     val title: String,
