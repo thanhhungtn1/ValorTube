@@ -93,6 +93,9 @@ class MainActivity : ComponentActivity(), ActivityHooks {
                 updateKeepScreenOn()
             }
         }
+        lifecycleScope.launch {
+            container.shortsPlaying.collect { updateKeepScreenOn() }
+        }
         val filter = IntentFilter(ACTION_PIP)
         ContextCompat.registerReceiver(this, pipReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -234,7 +237,8 @@ class MainActivity : ComponentActivity(), ActivityHooks {
 
     private fun updateKeepScreenOn() {
         val st = container.player.state.value
-        val keepOn = container.player.player.isPlaying && (!st.audioOnly || pip)
+        val mainPlaying = container.player.player.isPlaying
+        val keepOn = (mainPlaying && (!st.audioOnly || pip)) || container.shortsPlaying.value
         if (keepOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

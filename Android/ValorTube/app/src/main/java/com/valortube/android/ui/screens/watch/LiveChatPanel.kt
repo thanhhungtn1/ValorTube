@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -110,8 +111,14 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier, com
     var draft by rememberSaveable(chat.videoId) { mutableStateOf("") }
 
     // New messages arrive at the bottom; follow them unless the user scrolled up to read.
-    val newest = st.messages.lastOrNull()?.id
-    LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
+    // Track only user scrolling: prepending messages shifts firstVisibleItemIndex too.
+    var follow by remember(chat.videoId, st.top) { mutableStateOf(true) }
+    LaunchedEffect(list, chat.videoId, st.top) {
+        snapshotFlow { list.isScrollInProgress to list.firstVisibleItemIndex }
+            .collect { (scrolling, first) -> if (scrolling) follow = first <= 2 }
+    }
+    val newest = st.messages.lastOrNull()
+    LaunchedEffect(newest) { if (follow && st.messages.isNotEmpty()) list.scrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
         // Compact (wide panel under the video): skip the Top/Live chips so
@@ -129,7 +136,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier, com
                     state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(st.messages.asReversed(), key = { it.id.ifEmpty { it.hashCode().toString() } }) { m -> ChatRow(m) }
+                    items(st.messages.asReversed(), key = { it.id.ifEmpty { it.hashCode().toString() } }, contentType = { "chat" }) { m -> ChatRow(m) }
                 }
             }
         }

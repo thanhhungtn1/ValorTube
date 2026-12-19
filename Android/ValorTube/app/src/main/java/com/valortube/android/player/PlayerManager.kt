@@ -151,6 +151,8 @@ class PlayerManager(
     private var retriedAfterError = false
     private var pendingQualityApply = false
     private var lastSavedAt = 0L
+    /** Language code of the video's original audio track, when known. */
+    private var originalAudioLanguage: String? = null
 
     init {
         player.addListener(object : Player.Listener {
@@ -296,6 +298,7 @@ class PlayerManager(
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = false
+        originalAudioLanguage = null
         retriedAfterError = true
         val stub = VideoDetails(
             id = video.id, title = video.title, description = "", descriptionIsHtml = false,
@@ -350,6 +353,7 @@ class PlayerManager(
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = true
+        originalAudioLanguage = null
         val s = settings.current
         _state.update {
             it.copy(
@@ -419,6 +423,8 @@ class PlayerManager(
     )
 
     private fun prepare(details: VideoDetails, startMs: Long, core: uniffi.rusttube_android_ffi.FfiStreamInfo? = null) {
+        originalAudioLanguage = resolveOriginalAudioLanguage(details, core)
+        applyAudioLanguagePreference()
         prepareQualityParameters(_state.value.selectedQuality)
         val source = core?.let { runCatching { MediaSources.buildFromCore(details, it, _state.value.audioOnly) }.getOrNull() }
             ?: MediaSources.build(details, _state.value.audioOnly)
@@ -632,22 +638,65 @@ class PlayerManager(
 
     private fun isMetered(): Boolean = isNetworkMetered(context)
 
+    /**
+     * The original language of the video, from the core's metadata, else the HLS
+     * rendition marked original, else the fallback details' original audio track.
+     */
+    private fun resolveOriginalAudioLanguage(
+        details: VideoDetails,
+        core: uniffi.rusttube_android_ffi.FfiStreamInfo?,
+    ): String? {
+        core?.originalLanguage?.takeIf { it.isNotBlank() }?.let { return it }
+        if (core != null && core.hlsOnly) {
+            core.formats
+                .firstOrNull { it.isAudio && it.audioDefault && it.qualityLabel.isNotBlank() }
+                ?.qualityLabel?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return details.audioStreams
+            .firstOrNull { it.isOriginalAudio && !it.language.isNullOrBlank() }
+            ?.language?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * HLS audio renditions carry a language code but no role flags or default flag,
+     * so without an explicit preference ExoPlayer falls back to the device locale
+     * and plays a dub. Prefer the original language when forced, or the app
+     * language (the dub) when not.
+     */
+    private fun preferredAudioLanguage(): String? {
+        val s = settings.current
+        return if (s.forceOriginalAudio) {
+            originalAudioLanguage
+        } else {
+            s.contentLanguage.ifBlank { java.util.Locale.getDefault().language }.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun applyAudioLanguagePreference() {
+        val lang = preferredAudioLanguage()
+        val params = trackSelector.buildUponParameters()
+        if (lang != null) params.setPreferredAudioLanguages(lang) else params.setPreferredAudioLanguages()
+        trackSelector.setParameters(params)
+    }
+
     /** Applies codec, audio-language and caption preferences from Settings to the selector. */
     fun applyTrackPreferences() {
         val s = settings.current
         val mimes = preferredVideoMimeTypesFor(s.preferredCodec)
         val captionLang = s.captionLanguage.ifBlank { java.util.Locale.getDefault().language }
-        trackSelector.setParameters(
-            trackSelector.buildUponParameters()
-                .setPreferredVideoMimeTypes(*mimes)
-                .setPreferredAudioRoleFlags(if (s.forceOriginalAudio) C.ROLE_FLAG_MAIN else 0)
-                .setPreferredTextLanguage(captionLang)
-                .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE)
-                .setSelectUndeterminedTextLanguage(false)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captionsByDefault && _state.value.selectedCaption == null)
-                .setAllowVideoMixedMimeTypeAdaptiveness(s.preferredCodec == "auto" && !hardwareProfile.isLegacyOrLowRam)
-                .setExceedRendererCapabilitiesIfNecessary(false)
-        )
+        val audioLang = preferredAudioLanguage()
+        val params = trackSelector.buildUponParameters()
+            .setPreferredVideoMimeTypes(*mimes)
+            .setPreferredAudioRoleFlags(if (s.forceOriginalAudio) C.ROLE_FLAG_MAIN else 0)
+            .setPreferredTextLanguage(captionLang)
+            .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE)
+            .setSelectUndeterminedTextLanguage(false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captionsByDefault && _state.value.selectedCaption == null)
+            .setAllowVideoMixedMimeTypeAdaptiveness(s.preferredCodec == "auto" && !hardwareProfile.isLegacyOrLowRam)
+            .setExceedRendererCapabilitiesIfNecessary(false)
+        if (audioLang != null) params.setPreferredAudioLanguages(audioLang) else params.setPreferredAudioLanguages()
+        trackSelector.setParameters(params)
     }
 
     /**

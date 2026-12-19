@@ -369,7 +369,7 @@ private fun TabContent(vm: ChannelViewModel, tab: ChannelTab, d: ChannelDetails)
             val columns = when {
                 isShorts -> GridCells.Adaptive(120.dp)
                 settings.gridColumns > 0 -> GridCells.Fixed(settings.gridColumns)
-                else -> GridCells.Adaptive(340.dp)
+                else -> GridCells.Adaptive(300.dp)
             }
             val shorts = remember(items) { items.filterIsInstance<VideoItem>() }
             LazyVerticalGrid(

@@ -59,6 +59,9 @@ class AppContainer(val context: Context) {
     /** Country of the device's current location (Region ▸ Automatic); null until resolved. */
     val deviceRegion = MutableStateFlow<String?>(null)
 
+    /** True while a Short is playing on its own player, so the screen stays awake. */
+    val shortsPlaying = MutableStateFlow(false)
+
     /** The region every source uses for [s]: explicit setting, else device location, else system locale. */
     fun effectiveRegion(s: AppSettings): String = DeviceRegion.resolveRegion(s.region, deviceRegion.value)
 
@@ -111,7 +114,7 @@ class AppContainer(val context: Context) {
                 }
         }
         scope.launch {
-            settings.settings.map { listOf(it.preferredCodec, it.forceOriginalAudio, it.captionsByDefault, it.captionLanguage) }
+            settings.settings.map { listOf(it.preferredCodec, it.forceOriginalAudio, it.contentLanguage, it.captionsByDefault, it.captionLanguage) }
                 .distinctUntilChanged().collect { player.applyTrackPreferences() }
         }
         scope.launch {

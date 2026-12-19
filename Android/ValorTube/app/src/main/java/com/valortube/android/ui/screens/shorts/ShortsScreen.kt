@@ -225,6 +225,7 @@ private class ShortsPlayer(private val c: AppContainer) {
     init {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                c.shortsPlaying.value = isPlaying
                 if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) reporter.progress(position, playing = false)
             }
 
@@ -272,6 +273,7 @@ private class ShortsPlayer(private val c: AppContainer) {
     }
 
     fun release() {
+        c.shortsPlaying.value = false
         ticker.cancel()
         reporter.finish(position)
         reporter.close()

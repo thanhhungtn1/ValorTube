@@ -45,6 +45,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -156,11 +160,12 @@ fun WatchDetails(
     val watchLater by vm.inWatchLater.collectAsState()
     val commentsCtrl by vm.comments.collectAsState()
     val branding = rememberBranding(v)
-    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     val related = remember(d) { d?.related?.filterIsInstance<VideoItem>().orEmpty() }
+    val columns = if (settings.gridColumns > 0) GridCells.Fixed(settings.gridColumns) else GridCells.Adaptive(300.dp)
 
-    LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-        item(key = "title") {
+    LazyVerticalGrid(columns, modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(bottom = 24.dp)) {
+        item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth().clickable { if (d != null) onPanel(WatchPanel.Description) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Text(
                     branding.title ?: v.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
@@ -177,7 +182,7 @@ fun WatchDetails(
                 }
             }
         }
-        item(key = "channel") {
+        item(key = "channel", span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 Modifier.fillMaxWidth().clickable { actions.openChannel(v.channelUrl, v.channelName) }.padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +203,7 @@ fun WatchDetails(
                 }
             }
         }
-        item(key = "actions") {
+        item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -230,7 +235,7 @@ fun WatchDetails(
                 if (state.queue.size > 1) item { ActionPill(Icons.AutoMirrored.Outlined.QueueMusic, "Queue ${state.queueIndex + 1}/${state.queue.size}") { onPanel(WatchPanel.Queue) } }
             }
         }
-        if (!settings.hideComments) item(key = "comments") {
+        if (!settings.hideComments) item(key = "comments", span = { GridItemSpan(maxLineSpan) }) {
             val live = vm.liveChat.collectAsState().value
             if (live != null) LiveChatTeaser(live) { onPanel(WatchPanel.LiveChat) }
             else commentsCtrl?.let { ctrl ->
@@ -243,7 +248,7 @@ fun WatchDetails(
             }
         }
         val chapters = d?.chapters.orEmpty()
-        if (chapters.isNotEmpty() && !settings.hideChapters) item(key = "chapters") {
+        if (chapters.isNotEmpty() && !settings.hideChapters) item(key = "chapters", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Chapters", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -262,8 +267,10 @@ fun WatchDetails(
             }
         }
         if (!settings.hideRelated) {
-            if (d == null && state.error == null) items(3) { VideoCardSkeleton() }
-            items(related, key = { "r" + it.id }) { r -> VideoCard(r, Modifier.animateItem()) }
+            if (d == null && state.error == null) items(4, key = { "sk$it" }) { VideoCardSkeleton() }
+            items(related.size, key = { "r" + related[it].id }, contentType = { "related" }) { i ->
+                VideoCard(related[i], Modifier.animateItem())
+            }
         }
     }
 }

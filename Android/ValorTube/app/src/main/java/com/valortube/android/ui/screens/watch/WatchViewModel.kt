@@ -78,10 +78,26 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            c.player.state.map { d -> d.details?.takeIf { it.isLive }?.let { it.id to it.channelUrl } }.distinctUntilChanged().collect { live ->
-                _liveChat.value?.stop()
-                _liveChat.value = live?.takeIf { !c.settings.current.hideComments }?.let { (id, url) ->
-                    LiveChatController(viewModelScope, c, id, url).also { it.start() }
+            // Start as soon as the player knows it is a live stream (items carry isLive),
+            // without waiting for the full details fetch before reading chat tokens.
+            c.player.state.map { s ->
+                val details = s.details
+                val live: Pair<String, String>? = if (details != null) {
+                    if (details.isLive) details.id to details.channelUrl else null
+                } else {
+                    val cur = s.current
+                    if (cur != null && cur.isLive) cur.id to cur.channelUrl else null
+                }
+                live
+            }.distinctUntilChanged { a, b -> a?.first == b?.first }.collect { live ->
+                if (live == null || c.settings.current.hideComments) {
+                    _liveChat.value?.stop()
+                    _liveChat.value = null
+                } else {
+                    val (id, url) = live
+                    if (_liveChat.value?.videoId == id) return@collect
+                    _liveChat.value?.stop()
+                    _liveChat.value = LiveChatController(viewModelScope, c, id, url).also { it.start() }
                 }
             }
         }
