@@ -1,3 +1,22 @@
+## Valor Tube for Android 1.0.8
+
+Download **ValorTube-Android-1.0.8.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.7` can update in place via *Settings › About › Updates* or by installing the APK directly.
+
+### Added
+- **Original audio by default**
+  - Videos now prefer their original audio track instead of automatically selecting an auto-dubbed track based on the device language.
+  - The existing **Force original audio** setting in *Settings › Player* controls this: turn it off to play the dubbed track matching your app language when available.
+
+### Fixed
+- **Screen stays awake during Shorts**
+  - The screen no longer turns off while a Short is playing, and normal screen timeout behavior returns when playback is paused or you leave Shorts.
+- **Live chat**
+  - Live chat now starts loading as soon as the video is known to be live instead of waiting for full details.
+  - New chat messages auto-scroll into view while you are actively following the chat, and follow state resets appropriately when switching videos or chats.
+- **Related videos on large screens**
+  - Related videos now use a two-column grid on foldables, tablets, and other wide screens.
+  - Home, Subscriptions, and Channel feeds use the same wider-screen adaptive column breakpoint.
+
 ## Valor Tube for Android 1.0.7
 
 Download **ValorTube-Android-1.0.7.apk** below and open it to install (Android 8.0 or newer). Users on `1.0.0`–`1.0.6` can update in place via *Settings › About › Updates* or by installing the APK directly.
