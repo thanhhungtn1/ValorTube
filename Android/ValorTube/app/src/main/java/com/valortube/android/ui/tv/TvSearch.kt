@@ -93,6 +93,7 @@ import com.valortube.android.data.model.ContentItem
 import com.valortube.android.data.model.PagedResult
 import com.valortube.android.data.model.PlaylistItem
 import com.valortube.android.data.model.VideoItem
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -339,7 +340,7 @@ fun TvSearch(
                 shape = RoundedCornerShape(27.dp),
                 textStyle = TextStyle(fontSize = 18.sp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    focusedBorderColor = StreamTubeTheme.extra.brand,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -451,10 +452,10 @@ fun TvSearch(
                 Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (micFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                    .background(if (micFocused) StreamTubeTheme.extra.brand else MaterialTheme.colorScheme.surfaceVariant)
                     .border(
                         width = if (micFocused) 2.dp else 0.dp,
-                        color = if (micFocused) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f) else Color.Transparent,
+                        color = if (micFocused) StreamTubeTheme.extra.onBrand.copy(alpha = 0.6f) else Color.Transparent,
                         shape = CircleShape,
                     )
                     .focusRequester(micBtnFocus)
@@ -609,7 +610,7 @@ fun TvSearch(
                                 .background(if (focused) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                                 .border(
                                     width = if (focused) 2.dp else 0.dp,
-                                    color = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp),
                                 )
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -618,7 +619,7 @@ fun TvSearch(
                             Icon(
                                 imageVector = if (item.isHistory) Icons.Outlined.History else Icons.Outlined.Search,
                                 contentDescription = null,
-                                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (focused) StreamTubeTheme.extra.brand else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(12.dp))
@@ -876,7 +877,7 @@ fun TvChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCl
             .clip(RoundedCornerShape(20.dp))
             .background(
                 when {
-                    focused -> MaterialTheme.colorScheme.primary
+                    focused -> StreamTubeTheme.extra.brand
                     selected -> MaterialTheme.colorScheme.primaryContainer
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 },
@@ -890,7 +891,7 @@ fun TvChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCl
         Text(
             label, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
             color = when {
-                focused -> MaterialTheme.colorScheme.onPrimary
+                focused -> StreamTubeTheme.extra.onBrand
                 selected -> MaterialTheme.colorScheme.onPrimaryContainer
                 else -> MaterialTheme.colorScheme.onSurface
             },
@@ -927,7 +928,7 @@ private fun TvSearchGridCardShell(
             .clip(RoundedCornerShape(14.dp))
             .border(
                 width = if (focused) 3.dp else 0.dp,
-                color = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
                 shape = RoundedCornerShape(14.dp),
             )
             .background(if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background)

@@ -130,13 +130,13 @@ private data class Tab(val route: Any, val label: String, val icon: ImageVector,
 @Composable
 fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<String>, openPlayer: Flow<Unit>, openDownloads: Flow<Unit>) {
     val settings by container.settings.settings.collectAsState()
-    // Artwork-driven accent + ambient glow (ytm-rs style): sampled above the
-    // theme so the whole shell (phone, car, TV) re-tints with the video.
+    // Artwork supplies the ambient backdrop glow and player wash, never the
+    // whole theme accent: bright thumbnails must not recolor buttons or focus.
     val currentThumb by remember(container.player) {
         container.player.state.map { it.current?.thumbnail }.distinctUntilChanged()
     }.collectAsState(initial = null)
     val artworkColors = com.valortube.android.ui.components.rememberArtworkColors(currentThumb)
-    StreamTubeTheme(settings, accentOverride = artworkColors.accent) {
+    StreamTubeTheme(settings) {
         // One APK, three shells (ytm-rs workflow): TV gets its own remote-first
         // root; car boxes get the dedicated car shell; phones this root.
         val formFactor = rememberFormFactor(settings.formFactorOverride)
@@ -366,8 +366,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     }
                 }
 
-                // Floating glass bottom navigation (ytm-rs phone shell):
-                // 64dp bar inset by 12dp, translucent over the backdrop.
+                // Floating bottom navigation: 64dp bar inset by 12dp. Nearly
+                // opaque warm surface so labels stay legible over bright art.
                 // Slides away as the player opens.
                 if (showBottomBar && !sheet.fullscreen) {
                     val barHeightPx = with(density) { barHeight.toPx() }
@@ -380,9 +380,9 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                                 .padding(bottom = navInset)
                                 .height(64.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(20.dp)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             tabs.forEach { t ->
@@ -459,10 +459,16 @@ private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
+        val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         androidx.compose.animation.Crossfade(selected, label = "navIcon") { sel ->
-            Icon(if (sel) tab.iconSelected else tab.icon, tab.label, Modifier.size(if (showLabel) 24.dp else 26.dp))
+            Icon(if (sel) tab.iconSelected else tab.icon, tab.label, Modifier.size(if (showLabel) 24.dp else 26.dp), tint = tint)
         }
-        if (showLabel) Text(tab.label, fontSize = 10.sp, lineHeight = 14.sp, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        if (showLabel) Text(
+            tab.label, fontSize = 10.sp, lineHeight = 14.sp, style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+            maxLines = 1,
+        )
     }
 }
 

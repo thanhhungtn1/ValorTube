@@ -69,6 +69,7 @@ import com.valortube.android.R
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalFormFactor
+import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlin.math.roundToInt
 
 /**
@@ -113,100 +114,99 @@ fun HideOnScrollScaffold(
             Modifier.fillMaxWidth()
                 .offset { IntOffset(0, offset.roundToInt()) }
                 .onSizeChanged { headerHeight = it.height }
-                // Glass header (ytm-rs style): translucent surface over the
-                // ambient backdrop, hairline divider at its bottom edge.
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                // Warm, nearly opaque bar: without blur, a translucent header
+                // loses contrast whenever bright thumbnails scroll underneath.
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f))
         ) {
             header()
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             )
         }
         if (!com.valortube.android.ui.LocalHideMainTopBar.current) {
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)))
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)))
         }
     }
 }
 
 @Composable
-fun AppLogo(modifier: Modifier = Modifier) {
+fun AppLogo(modifier: Modifier = Modifier, markSize: androidx.compose.ui.unit.Dp = 30.dp, wordSize: Int = 20) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         // ytm-rs logo tile: black rounded box with the launcher foreground.
         Box(
-            Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black),
+            Modifier.size(markSize).clip(RoundedCornerShape(markSize / 4f)).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             Image(painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) { append("Valor ") }
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("Tube") }
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) { append("Valor") }
+                withStyle(SpanStyle(color = StreamTubeTheme.extra.brand)) { append(" Tube") }
             },
-            fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+            fontSize = wordSize.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
             color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
         )
     }
 }
 
 /**
- * Top bar of the four main tabs, ytm-rs phone style: brand row with a
- * glass profile circle (avatar when signed in, gear when signed out),
- * then an inline search pill. The old search/settings icon pair is gone —
- * search lives in the pill; settings stays reachable from the profile
- * circle (signed out) and the You tab (signed in).
+ * One compact top row for the main tabs: monogram + wordmark, flexible search
+ * pill and profile circle. Keeping search on the same row as the brand saves
+ * ~50dp of vertical space above the feed.
  */
 @Composable
 fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     if (com.valortube.android.ui.LocalHideMainTopBar.current) return
     val actions = LocalActions.current
     val account by com.valortube.android.ui.LocalContainer.current.account.account.collectAsState(initial = null)
-    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 14.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppLogo()
-            Spacer(Modifier.weight(1f))
-            extraActions()
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { if (account != null) actions.openAccount() else actions.openSettings() },
-                contentAlignment = Alignment.Center,
-            ) {
-                val avatar = account?.avatar
-                if (!avatar.isNullOrBlank()) {
-                    coil3.compose.AsyncImage(
-                        model = avatar,
-                        contentDescription = "Account",
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        if (account != null) Icons.Outlined.Person else Icons.Outlined.Settings,
-                        contentDescription = if (account != null) "Account" else "Settings",
-                        Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-        // Inline search pill (ytm phone pattern): the search field on top.
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 14.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppLogo(markSize = 28.dp, wordSize = 18)
+        Spacer(Modifier.width(10.dp))
         Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)
-                .height(48.dp).clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+            Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable { actions.openSearch() }
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Search, contentDescription = "Search", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp))
-                Text("Search", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.Search, contentDescription = "Search", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Search videos, channels",
+                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        extraActions()
+        Box(
+            Modifier.size(40.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable { if (account != null) actions.openAccount() else actions.openSettings() },
+            contentAlignment = Alignment.Center,
+        ) {
+            val avatar = account?.avatar
+            if (!avatar.isNullOrBlank()) {
+                coil3.compose.AsyncImage(
+                    model = avatar,
+                    contentDescription = "Account",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    if (account != null) Icons.Outlined.Person else Icons.Outlined.Settings,
+                    contentDescription = if (account != null) "Account" else "Settings",
+                    Modifier.size(20.dp),
+                )
             }
         }
     }

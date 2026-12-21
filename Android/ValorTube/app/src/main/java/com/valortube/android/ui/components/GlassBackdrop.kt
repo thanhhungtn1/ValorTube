@@ -23,6 +23,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -67,12 +70,14 @@ fun GlassBackdrop(
     val primaryState = animateColorAsState(targetPrimary, tween(900), label = "ambientPrimary")
     val secondaryState = animateColorAsState(targetSecondary, tween(900), label = "ambientSecondary")
 
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val drift = remember { Animatable(0f) }
-    LaunchedEffect(paused) {
-        if (!paused) {
+    LaunchedEffect(paused, active) {
+        if (!paused && active) {
             drift.animateTo(
                 1f,
-                infiniteRepeatable(tween(durationMillis = 18_000, easing = LinearEasing), RepeatMode.Reverse),
+                infiniteRepeatable(tween(durationMillis = 24_000, easing = LinearEasing), RepeatMode.Reverse),
             )
         }
     }

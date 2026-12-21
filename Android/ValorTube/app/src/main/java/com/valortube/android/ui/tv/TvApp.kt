@@ -68,8 +68,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -83,6 +85,7 @@ import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.screens.settings.SettingsScreen
+import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -467,8 +470,8 @@ fun TvApp(
                     Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 48.dp)
                         .size(52.dp).clip(CircleShape)
                         .onFocusChanged { pillFocused = it.isFocused }
-                        .background(if (pillFocused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                        .border(2.dp, if (pillFocused) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                        .background(if (pillFocused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceVariant)
+                        .border(2.dp, if (pillFocused) StreamTubeTheme.extra.brand else Color.Transparent, CircleShape)
                         .focusable()
                         .tvActivateOnCenter { nav(TvDestination.Account) }
                         .clickable { nav(TvDestination.Account) },
@@ -543,9 +546,15 @@ fun TvApp(
             ) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        TvLogoTile(110.dp)
-                        Spacer(Modifier.height(20.dp))
-                        Text("Valor Tube", fontSize = 42.sp, fontWeight = FontWeight.Bold)
+                        TvLogoTile(104.dp)
+                        Spacer(Modifier.height(22.dp))
+                        Text(
+                            buildAnnotatedString {
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.onBackground)) { append("Valor") }
+                                withStyle(androidx.compose.ui.text.SpanStyle(color = StreamTubeTheme.extra.brand)) { append(" Tube") }
+                            },
+                            fontSize = 42.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp,
+                        )
                     }
                 }
             }
@@ -601,14 +610,22 @@ private fun TvRailItem(
     Box(
         Modifier.size(52.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent),
+            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
+        if (selected) {
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 0.dp)
+                    .width(3.dp).height(20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(StreamTubeTheme.extra.brand),
+            )
+        }
         Icon(
             entry.icon,
             contentDescription = null,
             Modifier.size(26.dp),
-            tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) StreamTubeTheme.extra.brand else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -678,8 +695,14 @@ private fun TvDrawerPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvLogoTile(36.dp)
-                Spacer(Modifier.width(14.dp))
-                Text("Valor Tube", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    buildAnnotatedString {
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.onSurface)) { append("Valor") }
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = StreamTubeTheme.extra.brand)) { append(" Tube") }
+                    },
+                    fontSize = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                )
             }
             entries.forEachIndexed { index, entry ->
                 var focused by remember { mutableStateOf(false) }
@@ -692,10 +715,15 @@ private fun TvDrawerPanel(
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             when {
-                                focused -> MaterialTheme.colorScheme.primaryContainer
+                                focused -> MaterialTheme.colorScheme.surfaceContainerHigh
                                 selected -> MaterialTheme.colorScheme.surfaceVariant
                                 else -> Color.Transparent
                             },
+                        )
+                        .border(
+                            width = if (focused) 2.dp else 0.dp,
+                            color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
+                            shape = RoundedCornerShape(14.dp),
                         )
                         .focusable()
                         .tvActivateOnCenter { onSelect(entry.dest) }
@@ -706,7 +734,7 @@ private fun TvDrawerPanel(
                     Icon(
                         entry.icon, contentDescription = entry.label,
                         Modifier.size(27.dp),
-                        tint = if (selected || focused) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        tint = if (selected || focused) StreamTubeTheme.extra.brand else MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.width(18.dp))
                     Text(
@@ -728,10 +756,15 @@ private fun TvDrawerPanel(
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         when {
-                            accountFocused -> MaterialTheme.colorScheme.primaryContainer
+                            accountFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
                             accountSelected -> MaterialTheme.colorScheme.surfaceVariant
                             else -> Color.Transparent
                         },
+                    )
+                    .border(
+                        width = if (accountFocused) 2.dp else 0.dp,
+                        color = if (accountFocused) StreamTubeTheme.extra.brand else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
                     )
                     .focusable()
                     .tvActivateOnCenter { onSelect(TvDestination.Account) }
@@ -748,7 +781,7 @@ private fun TvDrawerPanel(
                 Text(
                     accountName ?: "Sign in",
                     fontSize = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (accountFocused || accountSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(

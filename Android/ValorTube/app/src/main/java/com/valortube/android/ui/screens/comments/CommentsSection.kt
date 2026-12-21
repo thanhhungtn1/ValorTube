@@ -491,7 +491,7 @@ private fun CreatorHeartBadge(avatarUrl: String?) {
                 .padding(1.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(9.dp), tint = Color(0xFFFF0033))
+            Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(9.dp), tint = StreamTubeTheme.extra.brand)
         }
     }
 }

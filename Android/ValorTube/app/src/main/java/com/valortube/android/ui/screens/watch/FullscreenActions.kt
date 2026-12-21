@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,8 +58,8 @@ fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> 
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val likes = (d?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }
-        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like") { vm.toggleLike() }
-        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike") { vm.toggleDislike() }
+        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { "Like ${Format.compact(it + if (liked) 1 else 0)}" } ?: "Like", selected = liked) { vm.toggleLike() }
+        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike", selected = disliked) { vm.toggleDislike() }
         if (!settings.hideComments) {
             val label = if (live != null) "Live chat" else comments?.state?.collectAsState()?.value?.countText ?: "Comments"
             FsButton(Icons.AutoMirrored.Outlined.Comment, label, selected = commentsOpen, onClick = onComments)
@@ -73,15 +74,16 @@ fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> 
 
 @Composable
 private fun FsButton(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.14f), label = "fsBg")
-    val fg = if (selected) Color.Black else Color.White
+    val extra = com.valortube.android.ui.theme.StreamTubeTheme.extra
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) extra.brand else Color.White.copy(alpha = 0.14f), label = "fsBg")
+    val fg = if (selected) extra.onBrand else Color.White
     Row(
-        Modifier.clip(RoundedCornerShape(18.dp)).background(bg).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+        Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(bg).clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
+        Icon(icon, null, tint = fg, modifier = Modifier.size(19.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
         Spacer(Modifier.width(6.dp))
-        Text(label, color = fg, fontSize = 13.sp, maxLines = 1)
+        Text(label, color = fg, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
     }
 }

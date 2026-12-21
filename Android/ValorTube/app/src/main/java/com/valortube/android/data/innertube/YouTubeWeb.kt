@@ -127,13 +127,18 @@ object YouTubeWeb {
      * The Shorts player's feed: a varied sequence, or one that follows on from [seed] (a Short the
      * user watched). Items carry ids only; the player fills in the rest.
      */
-    suspend fun shortsFeed(token: String?, seed: String?, auth: InnerTubeAuth? = null): Pair<List<VideoItem>, String?> {
+    suspend fun shortsFeed(
+        token: String?,
+        seed: String?,
+        auth: InnerTubeAuth? = null,
+        client: InnerTube.Client = InnerTube.Client.WEB,
+    ): Pair<List<VideoItem>, String?> {
         val first = ArrayList<VideoItem>()
         val seq = token ?: if (seed != null) {
             val id = seed.toByteArray()
             Base64.encodeToString(byteArrayOf(0x0a, id.size.toByte()) + id, Base64.URL_SAFE or Base64.NO_WRAP)
         } else {
-            val r = InnerTube.call("reel/reel_item_watch", auth = auth) {
+            val r = InnerTube.call("reel/reel_item_watch", client, auth) {
                 put("params", "CA8%3D")
                 put("disablePlayerResponse", true)
                 put("inputType", "REEL_WATCH_INPUT_TYPE_SEEDLESS")
@@ -141,11 +146,13 @@ object YouTubeWeb {
             if (!J.isAd(r["replacementEndpoint"])) J.s(r, "/replacementEndpoint/reelWatchEndpoint/videoId")?.takeIf { it.isNotEmpty() }?.let { first += short(it) }
             J.str(r["sequenceContinuation"]) ?: throw java.io.IOException("YouTube sent no Shorts")
         }
-        val s = InnerTube.call("reel/reel_watch_sequence", auth = auth) { put("sequenceParams", seq) }
+        val s = InnerTube.call("reel/reel_watch_sequence", client, auth) { put("sequenceParams", seq) }
         // Sponsored Shorts come in the same sequence, marked as ads: leave them out.
         val ids = J.arr(s["entries"]).filterNot { J.isAd(it) }.mapNotNull { J.s(it, "/command/reelWatchEndpoint/videoId") }
         val items = (first + ids.map(::short)).distinctBy { it.id }
-        return items to J.s(s, "/continuationEndpoint/continuationCommand/token")
+        // The TV client puts the next-page token at the top level; web in continuationEndpoint.
+        val next = J.s(s, "/continuationEndpoint/continuationCommand/token") ?: J.str(s["continuation"])
+        return items to next
     }
 
     private fun short(id: String) = VideoItem(id = id, title = "", thumbnail = "https://i.ytimg.com/vi/$id/oar2.jpg", isShort = true)

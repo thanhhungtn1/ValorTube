@@ -162,8 +162,9 @@ class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : Vi
     private suspend fun fetch(): List<VideoItem> {
         val web = com.valortube.android.data.innertube.YouTubeWeb
         val seedNow = if (token == null) seed else null
-        // Signed in with the Google session, the feed is the account's own; if that's refused, the public one.
-        val (list, next) = c.account.webAuth()?.let { auth -> runCatching { web.shortsFeed(token, seedNow, auth) }.getOrNull() }
+        // Signed in (web session or TV sign-in), the feed is the account's own; if that's refused, the public one.
+        val reader = c.account.shortsReader()
+        val (list, next) = reader?.let { (client, auth) -> runCatching { web.shortsFeed(token, seedNow, auth, client) }.getOrNull() }
             ?: web.shortsFeed(token, seedNow, null)
         token = next
         val blocked = c.settings.current.let { s -> s.blockedKeywords }

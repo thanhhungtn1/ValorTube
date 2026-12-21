@@ -94,6 +94,7 @@ import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.components.rememberBranding
+import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -695,7 +696,7 @@ fun PlayerSheet(
 private fun MiniPlayerProgressBar(manager: PlayerManager, modifier: Modifier = Modifier) {
     val progress by manager.progress.collectAsState()
     val frac = if (progress.durationMs > 0) progress.positionMs.toFloat() / progress.durationMs else 0f
-    Box(modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(2.dp).background(MaterialTheme.colorScheme.primary))
+    Box(modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(2.dp).background(StreamTubeTheme.extra.brand))
 }
 
 @Composable

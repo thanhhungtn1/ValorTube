@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.sp
 import com.valortube.android.player.PlayerManager
 import com.valortube.android.player.PlayerState
 import com.valortube.android.ui.LocalSettings
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import com.valortube.android.util.speed
 import kotlinx.coroutines.delay
@@ -351,8 +352,8 @@ fun PlayerControls(
                     fsPad.fillMaxWidth().align(Alignment.TopStart).padding(horizontal = 4.dp, vertical = if (fullscreen) 12.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.padding(6.dp)) {
-                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 40.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
+                    Box(Modifier.padding(4.dp)) {
+                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 46.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
                     }
                     if (fullscreen && settings.showTitleInPlayer) {
                         Column(Modifier.weight(1f).padding(start = 4.dp).clip(RoundedCornerShape(8.dp)).clickable { interaction++; onTitleClick() }.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -362,7 +363,7 @@ fun PlayerControls(
                     } else Spacer(Modifier.weight(1f))
                     // Autoplay switch, captions and settings: the top-right of YouTube's player, on one pill.
                     Row(
-                        Modifier.padding(end = 6.dp).height(40.dp).clip(RoundedCornerShape(20.dp)).background(ControlBg).padding(horizontal = 2.dp),
+                        Modifier.padding(end = 6.dp).height(46.dp).clip(RoundedCornerShape(23.dp)).background(ControlBg).padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (state.current?.isLive != true) {
@@ -381,7 +382,7 @@ fun PlayerControls(
                                     uncheckedTrackColor = Color.White.copy(alpha = 0.2f), uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
                                     uncheckedIconColor = Color.Black, uncheckedBorderColor = Color.Transparent,
                                 ),
-                                modifier = Modifier.scale(0.72f).semantics { contentDescription = "Autoplay" },
+                                modifier = Modifier.scale(0.78f).semantics { contentDescription = "Autoplay" },
                             )
                         }
                         IconButton(onClick = {
@@ -391,24 +392,24 @@ fun PlayerControls(
                                 state.selectedCaption != null -> manager.selectCaption(null)
                                 else -> manager.selectCaption(state.captions.firstOrNull { it.language?.startsWith(java.util.Locale.getDefault().language) == true }?.id ?: state.captions.first().id)
                             }
-                        }, modifier = Modifier.size(40.dp)) {
+                        }, modifier = Modifier.size(44.dp)) {
                             Icon(
                                 if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, "Captions",
-                                tint = Color.White.copy(alpha = if (state.captions.isEmpty()) 0.5f else 1f), modifier = Modifier.size(22.dp),
+                                tint = Color.White.copy(alpha = if (state.captions.isEmpty()) 0.5f else 1f), modifier = Modifier.size(23.dp),
                             )
                         }
-                        IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                        IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(44.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White, modifier = Modifier.size(23.dp)) }
                     }
                 }
 
                 // Center row
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
-                    CircleButton(Icons.Rounded.SkipPrevious, "Previous", 52.dp, enabled = state.hasPrevious || past3s) { manager.previous(); interaction++ }
-                    Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+                    CircleButton(Icons.Rounded.SkipPrevious, "Previous", 56.dp, enabled = state.hasPrevious || past3s) { manager.previous(); interaction++ }
+                    Box(Modifier.size(74.dp), contentAlignment = Alignment.Center) {
                         if (state.buffering || state.loading) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp))
                         } else {
-                            Box(Modifier.size(68.dp).clip(CircleShape).background(ControlBg).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(74.dp).clip(CircleShape).background(ControlBg).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
                                 AnimatedContent(
                                     targetState = when { state.ended -> 2; state.isPlaying -> 1; else -> 0 },
                                     transitionSpec = { (scaleIn(initialScale = 0.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.6f) + fadeOut()) },
@@ -416,13 +417,13 @@ fun PlayerControls(
                                 ) { s ->
                                     Icon(
                                         when (s) { 2 -> Icons.Rounded.Replay; 1 -> Icons.Rounded.Pause; else -> Icons.Rounded.PlayArrow },
-                                        if (s == 1) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(44.dp),
+                                        if (s == 1) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(46.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    CircleButton(Icons.Rounded.SkipNext, "Next", 52.dp, enabled = state.hasNext) { manager.next(); interaction++ }
+                    CircleButton(Icons.Rounded.SkipNext, "Next", 56.dp, enabled = state.hasNext) { manager.next(); interaction++ }
                 }
 
                 // Bottom row: time, chapter, fullscreen (fullscreen icon pinned to the right)
@@ -514,7 +515,7 @@ private fun PlayerControlsBottomBar(
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 val live = state.current?.isLive == true
                 if (live) {
-                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFCC0000)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(StreamTubeTheme.extra.live).padding(horizontal = 6.dp, vertical = 2.dp)) {
                         Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
@@ -528,14 +529,18 @@ private fun PlayerControlsBottomBar(
                 val chapter = chapters.lastOrNull { it.startSec * 1000 <= progress.positionMs }
                 if (chapter != null && !settings.hideChapters) {
                     Text("  •  ", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-                    Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(6.dp)).clickable { onOpenChapters() }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f, fill = false).clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenChapters() }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(chapter.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                         Icon(Icons.Rounded.ChevronRight, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
             }
             Box(Modifier.padding(end = 4.dp)) {
-                CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Fullscreen", 40.dp, onClick = onToggleFullscreen)
+                CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Fullscreen", 46.dp, onClick = onToggleFullscreen)
             }
         }
         if (fullscreen && state.current?.isLive != true) {

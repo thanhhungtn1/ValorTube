@@ -5,25 +5,37 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,11 +63,15 @@ import com.valortube.android.AppContainer
 import com.valortube.android.data.ContentFilter
 import com.valortube.android.data.Kiosk
 import com.valortube.android.data.SearchFilter
+import com.valortube.android.data.innertube.YouTubeWeb
 import com.valortube.android.data.model.ContentItem
 import com.valortube.android.data.model.PagedResult
 import com.valortube.android.data.model.VideoItem
+import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.ListState
+import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
+import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.Pager
 import com.valortube.android.ui.components.ChipRow
@@ -61,16 +85,22 @@ import com.valortube.android.ui.components.ShortsShelfHeader
 import com.valortube.android.ui.components.StateMessage
 import com.valortube.android.ui.components.VideoCard
 import com.valortube.android.ui.components.VideoCardSkeleton
-import com.valortube.android.ui.components.ThickDivider
+import com.valortube.android.ui.components.rememberBranding
+import com.valortube.android.ui.theme.StreamTubeTheme
+import com.valortube.android.util.Format
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 
 /** One Home chip and where its videos come from. */
 sealed class HomeTab(val label: String) {
@@ -80,6 +110,13 @@ sealed class HomeTab(val label: String) {
     /** An Explore category channel (desktop parity: News/Sports/Fashion/Learning have no kiosk). */
     data class ExploreTopic(val exploreLabel: String, val channelId: String) : HomeTab(exploreLabel)
 }
+
+/** The Home Shorts shelf: the feed's Shorts first, then YouTube's Shorts sequence. */
+data class ShortsShelfState(
+    val videos: List<VideoItem> = emptyList(),
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = true,
+)
 
 class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val tabs: List<HomeTab> = listOf(
@@ -106,8 +143,56 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
 
     val progress = c.library.progress.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    private val _shortsShelf = MutableStateFlow(ShortsShelfState())
+    val shortsShelf: StateFlow<ShortsShelfState> = _shortsShelf.asStateFlow()
+    private var shortsToken: String? = null
+    private var shortsLoading = false
+    private var shortsSeeded = false
+
     private val personal get() = c.personalFeed
     private var pendingWatchRefresh: String? = null
+
+    /** Adds the feed's Shorts and, while the shelf is still short, tops it up from the Shorts sequence. */
+    fun seedShorts(items: List<VideoItem>) {
+        if (items.isNotEmpty()) _shortsShelf.update { cur -> cur.copy(videos = appendUniqueShorts(cur.videos, items)) }
+        if (!shortsSeeded && _shortsShelf.value.videos.size < SHORTS_SHELF_MIN) {
+            shortsSeeded = true
+            loadMoreShorts()
+        }
+    }
+
+    /** Loads the next page of YouTube's Shorts sequence for the shelf. */
+    fun loadMoreShorts() {
+        if (shortsLoading) return
+        shortsLoading = true
+        _shortsShelf.update { it.copy(loadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val seed = if (shortsToken == null) _shortsShelf.value.videos.lastOrNull()?.id else null
+                val (items, next) = fetchShorts(shortsToken, seed)
+                shortsToken = next
+                _shortsShelf.update { cur ->
+                    cur.copy(
+                        videos = appendUniqueShorts(cur.videos, items),
+                        hasMore = next != null || items.isNotEmpty(),
+                    )
+                }
+            } finally {
+                shortsLoading = false
+                _shortsShelf.update { it.copy(loadingMore = false) }
+            }
+        }
+    }
+
+    private suspend fun fetchShorts(token: String?, seed: String?): Pair<List<VideoItem>, String?> {
+        // Signed in (web session or TV sign-in), the feed is the account's own; if that's refused, the public one.
+        val signed = c.account.shortsReader()?.let { (client, auth) ->
+            runCatching { YouTubeWeb.shortsFeed(token, seed, auth, client) }.getOrNull()
+        }
+        return signed
+            ?: runCatching { YouTubeWeb.shortsFeed(token, seed, null) }.getOrNull()
+            ?: (emptyList<VideoItem>() to null)
+    }
 
     init {
         // Keep "fresh uploads" and the personal Home feed current without blocking first paint.
@@ -253,6 +338,7 @@ fun HomeScreen() {
     if (selected > tabs.lastIndex) selected = 0
     val tab = tabs[selected]
     val gridStates = vm.gridStates
+    val shortsShelf by vm.shortsShelf.collectAsState()
     // Back on Home (or back from the player) after watching something: follow it.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) {
@@ -294,6 +380,9 @@ fun HomeScreen() {
                 emptyTitle = if (t == HomeTab.Recent) "No recent uploads" else "Nothing here yet",
                 emptyMessage = if (t == HomeTab.Recent) "Subscribe to channels and their new videos from the last two weeks show up here." else "Pull down to refresh.",
                 shelfShorts = t == HomeTab.ForYou,
+                shortsShelf = shortsShelf,
+                onSeedShorts = { vm.seedShorts(it) },
+                onLoadMoreShorts = { vm.loadMoreShorts() },
             )
         }
     }
@@ -313,6 +402,9 @@ fun FeedGrid(
     emptyTitle: String,
     emptyMessage: String,
     shelfShorts: Boolean,
+    shortsShelf: ShortsShelfState = ShortsShelfState(),
+    onSeedShorts: (List<VideoItem>) -> Unit = {},
+    onLoadMoreShorts: () -> Unit = {},
 ) {
     val settings = LocalSettings.current
     gridState.OnNearEnd { onMore() }
@@ -324,9 +416,18 @@ fun FeedGrid(
         seenFirst = firstKey
     }
     val visible = remember(state.items, filter) { filter?.apply(state.items, allowShorts = true) ?: state.items }
-    val shorts = remember(visible, settings.hideShorts) {
+    val feedShorts = remember(visible, settings.hideShorts) {
         if (settings.hideShorts) emptyList() else visible.filterIsInstance<VideoItem>().filter { it.isShort }
     }
+    // "All" shows a real Shorts shelf (the Shorts sequence), topped up from the feed's Shorts.
+    val shelfShortsList = remember(shortsShelf.videos, filter, settings.hideShorts, shelfShorts) {
+        if (!shelfShorts || settings.hideShorts) emptyList()
+        else filter?.apply(shortsShelf.videos, allowShorts = true) ?: shortsShelf.videos
+    }
+    LaunchedEffect(shelfShorts, state.loaded, feedShorts, settings.hideShorts) {
+        if (shelfShorts && state.loaded && !settings.hideShorts) onSeedShorts(feedShorts)
+    }
+    val shorts = if (shelfShorts) shelfShortsList else feedShorts
     val regular = remember(visible) { visible.filter { !(it is VideoItem && it.isShort) } }
     val columns = if (settings.gridColumns > 0) GridCells.Fixed(settings.gridColumns) else GridCells.Adaptive(300.dp)
 
@@ -347,12 +448,29 @@ fun FeedGrid(
                 contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                val head = if (shelfShorts && shorts.isNotEmpty()) regular.take(2) else regular
+                val hero = if (shelfShorts) regular.firstOrNull { it is VideoItem } as? VideoItem else null
+                val rest = if (hero != null) regular.filterNot { it.key == hero.key } else regular
+                if (hero != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "home-hero-${hero.id}") {
+                        HomeHero(
+                            hero,
+                            queue = regular.filterIsInstance<VideoItem>(),
+                            progress = progress[hero.id] ?: 0f,
+                        )
+                    }
+                }
+                val head = if (shelfShorts && shorts.isNotEmpty()) rest.take(2) else rest
                 videoItems(head, progress)
                 if (shorts.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "shorts-shelf") { ShortsShelf(shorts) }
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "shorts-shelf") {
+                        ShortsShelf(
+                            shorts,
+                            onLoadMore = if (shelfShorts && shortsShelf.hasMore) onLoadMoreShorts else null,
+                            loadingMore = shelfShorts && shortsShelf.loadingMore,
+                        )
+                    }
                 }
-                if (shelfShorts && shorts.isNotEmpty()) videoItems(regular.drop(2), progress)
+                if (shelfShorts && shorts.isNotEmpty()) videoItems(rest.drop(2), progress)
                 if (state.loadingMore) item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.width(28.dp)) }
                 }
@@ -371,16 +489,105 @@ private fun LazyGridScope.videoItems(items: List<ContentItem>, progress: Map<Str
     }
 }
 
+/** One panoramic pick at the top of Home: resume in-progress art, or tonight's featured video. */
 @Composable
-fun ShortsShelf(shorts: List<VideoItem>) {
-    Column(Modifier.padding(bottom = 16.dp)) {
-        ThickDivider()
-        ShortsShelfHeader()
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(shorts, key = { it.id }) { ShortCard(it, shorts, Modifier.width(168.dp)) }
+private fun HomeHero(video: VideoItem, queue: List<VideoItem>, progress: Float) {
+    val actions = LocalActions.current
+    val settings = LocalSettings.current
+    val wide = LocalFormFactor.current == FormFactor.CarBox
+    val branding = rememberBranding(video)
+    val resume = progress in 0.02f..0.95f
+    val meta = listOfNotNull(
+        video.channelName.ifBlank { null },
+        if (settings.hideViewCounts) null else if (video.isLive) Format.watching(video.viewCount) else Format.views(video.viewCount),
+    ).joinToString("  ·  ")
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+            .aspectRatio(if (wide) 2.4f else 16f / 10f).clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { actions.playVideo(video, queue) },
+    ) {
+        AsyncImage(
+            model = branding.thumbnail ?: video.thumbnail,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.0f to Color.Black.copy(alpha = 0.10f),
+                    0.42f to Color.Black.copy(alpha = 0.30f),
+                    1.0f to Color.Black.copy(alpha = 0.92f),
+                ),
+            ),
+        )
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp)) {
+            Text(
+                if (resume) "Pick up where you left off" else "Featured tonight",
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = StreamTubeTheme.extra.brass,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                branding.title ?: video.title,
+                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold),
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = Color.White.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(StreamTubeTheme.extra.brand).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp), tint = StreamTubeTheme.extra.onBrand)
+                Spacer(Modifier.width(4.dp))
+                Text(if (resume) "Resume" else "Play now", style = MaterialTheme.typography.labelLarge, color = StreamTubeTheme.extra.onBrand, fontWeight = FontWeight.Bold)
+            }
         }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
-        ThickDivider()
+        if (resume) {
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(StreamTubeTheme.extra.brand))
+            }
+        }
+    }
+}
+
+private const val SHORTS_SHELF_MIN = 10
+
+private fun appendUniqueShorts(existing: List<VideoItem>, incoming: List<VideoItem>): List<VideoItem> {
+    if (incoming.isEmpty()) return existing
+    val seen = existing.mapTo(HashSet(existing.size + incoming.size)) { it.id }
+    val added = incoming.filter { seen.add(it.id) }
+    return if (added.isEmpty()) existing else existing + added
+}
+
+@Composable
+fun ShortsShelf(
+    shorts: List<VideoItem>,
+    onLoadMore: (() -> Unit)? = null,
+    loadingMore: Boolean = false,
+) {
+    val rowState = rememberLazyListState()
+    if (onLoadMore != null) rowState.OnNearEnd(buffer = 4) { onLoadMore() }
+    Column(Modifier.padding(top = 4.dp, bottom = 20.dp)) {
+        ShortsShelfHeader()
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(shorts, key = { it.id }) { ShortCard(it, shorts, Modifier.width(148.dp)) }
+            if (loadingMore) item(key = "shorts-loading") {
+                Box(Modifier.width(40.dp).fillParentMaxHeight(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp))
+                }
+            }
+        }
     }
 }
 

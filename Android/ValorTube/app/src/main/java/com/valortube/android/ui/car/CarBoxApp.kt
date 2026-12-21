@@ -76,18 +76,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -700,12 +698,13 @@ private fun CarTopBar(
                 Modifier.size(28.dp),
             )
         }
-        IconButton(
-            onClick = onBack,
-            enabled = canBack,
-            modifier = Modifier.size(56.dp).alpha(if (canBack) 1f else 0.35f),
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", Modifier.size(30.dp))
+        if (canBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", Modifier.size(30.dp))
+            }
         }
         // The one search field (ytm-rs YtmSearchPill pattern): editable,
         // drives the Search destination below via the shared query state.

@@ -61,6 +61,8 @@ import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -115,6 +117,7 @@ import com.valortube.android.player.QualityOption
 import com.valortube.android.ui.screens.watch.LiveChatPanel
 import com.valortube.android.ui.screens.watch.VideoSurface
 import com.valortube.android.ui.screens.watch.WatchViewModel
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -649,7 +652,7 @@ fun TvPlayer(
                                             Spacer(Modifier.width(12.dp))
                                             Box(
                                                 Modifier.size(52.dp).clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
+                                                    .background(StreamTubeTheme.extra.brand)
                                                     .border(if (playFocused) 2.5.dp else 0.dp, Color.White, CircleShape)
                                                     .focusRequester(playFocus)
                                                     .focusProperties { up = seekbarFocus; down = firstActionFocus }
@@ -671,7 +674,7 @@ fun TvPlayer(
                                                 Icon(
                                                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                                     contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                                    Modifier.size(28.dp), tint = Color.White,
+                                                    Modifier.size(28.dp), tint = StreamTubeTheme.extra.onBrand,
                                                 )
                                             }
                                             Spacer(Modifier.width(12.dp))
@@ -728,8 +731,8 @@ fun TvPlayer(
                                             add(
                                                 TvPlayerActionItem(
                                                     key = "like",
-                                                    label = details?.likeCount?.takeIf { it >= 0 }?.let { Format.compact(it) } ?: "Like",
-                                                    icon = Icons.Filled.ThumbUp,
+                                                    label = details?.likeCount?.takeIf { it >= 0 }?.let { "Like ${Format.compact(it)}" } ?: "Like",
+                                                    icon = if (rating == Rating.Liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                                                     active = rating == Rating.Liked,
                                                 ) {
                                                     scope.launch {
@@ -742,7 +745,7 @@ fun TvPlayer(
                                                 TvPlayerActionItem(
                                                     key = "dislike",
                                                     label = "Dislike",
-                                                    icon = Icons.Filled.ThumbDown,
+                                                    icon = if (rating == Rating.Disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                                                     active = rating == Rating.Disliked,
                                                 ) {
                                                     scope.launch {
@@ -1179,14 +1182,14 @@ private fun TvSeekbar(
                     )
                 }
             }
-            Box(Modifier.fillMaxWidth(posFrac).height(trackH).align(Alignment.CenterStart).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.primary))
+            Box(Modifier.fillMaxWidth(posFrac).height(trackH).align(Alignment.CenterStart).clip(RoundedCornerShape(3.dp)).background(StreamTubeTheme.extra.brand))
             val thumbSize = if (focused) 16.dp else 10.dp
             Box(
                 Modifier.offset(x = maxWidth * posFrac - thumbSize / 2, y = 0.dp)
                     .size(thumbSize)
                     .align(Alignment.CenterStart)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(StreamTubeTheme.extra.brand)
                     .border(if (focused) 2.5.dp else 0.dp, if (focused) Color.White else Color.Transparent, CircleShape),
             )
         }
@@ -1353,7 +1356,7 @@ private fun TvMenuRow(label: String, selected: Boolean, first: FocusRequester? =
             Text(subtitle, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(10.dp))
         }
-        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", Modifier.size(24.dp), tint = StreamTubeTheme.extra.brand)
     }
 }
 
@@ -1537,9 +1540,9 @@ fun TvIconCircle(
             .clip(CircleShape)
             .background(
                 when {
-                    focused -> MaterialTheme.colorScheme.primary
-                    active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                    else -> Color.White.copy(alpha = 0.14f)
+                    focused -> StreamTubeTheme.extra.brand
+                    active -> StreamTubeTheme.extra.brand.copy(alpha = 0.85f)
+                    else -> Color.White.copy(alpha = 0.16f)
                 },
             )
             .border(
@@ -1558,7 +1561,12 @@ fun TvIconCircle(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, Modifier.size(iconSize), tint = Color.White)
+        Icon(
+            icon,
+            contentDescription = label,
+            Modifier.size(iconSize),
+            tint = if (focused) StreamTubeTheme.extra.onBrand else Color.White,
+        )
     }
 }
 
@@ -1575,13 +1583,14 @@ fun TvActionPill(
     var focused by remember { mutableStateOf(false) }
     val playerZone = LocalTvPlayerZone.current
     val bg = when {
-        focused -> MaterialTheme.colorScheme.primary
-        active -> if (onVideoOverlay) MaterialTheme.colorScheme.primary.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primaryContainer
-        onVideoOverlay -> Color.White.copy(alpha = 0.16f)
+        focused -> StreamTubeTheme.extra.brand
+        active -> if (onVideoOverlay) StreamTubeTheme.extra.brand.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primaryContainer
+        onVideoOverlay -> Color.White.copy(alpha = 0.18f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val fg = when {
-        focused -> MaterialTheme.colorScheme.onPrimary
+        focused -> StreamTubeTheme.extra.onBrand
+        active && onVideoOverlay -> StreamTubeTheme.extra.onBrand
         onVideoOverlay -> Color.White
         active -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
@@ -1631,12 +1640,12 @@ fun TvPill(
     var focused by remember { mutableStateOf(false) }
     val playerZone = LocalTvPlayerZone.current
     val bg = when {
-        focused -> MaterialTheme.colorScheme.primary
-        onVideoOverlay -> Color.White.copy(alpha = 0.16f)
+        focused -> StreamTubeTheme.extra.brand
+        onVideoOverlay -> Color.White.copy(alpha = 0.18f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val fg = when {
-        focused -> MaterialTheme.colorScheme.onPrimary
+        focused -> StreamTubeTheme.extra.onBrand
         onVideoOverlay -> Color.White
         else -> MaterialTheme.colorScheme.onSurface
     }

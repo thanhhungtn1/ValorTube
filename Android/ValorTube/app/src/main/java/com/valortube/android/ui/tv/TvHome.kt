@@ -1,5 +1,9 @@
 package com.valortube.android.ui.tv
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,18 +11,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,11 +43,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.valortube.android.ui.components.shimmer
+import com.valortube.android.ui.theme.StreamTubeTheme
+import com.valortube.android.util.Format
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -278,7 +298,14 @@ class TvHomeViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 val seed = if (shortsToken == null) _shortsShelf.value.videos.lastOrNull()?.id else null
-                val (items, nextToken) = runCatching { YouTubeWeb.shortsFeed(shortsToken, seed) }.getOrElse { emptyList<VideoItem>() to null }
+                // Signed in (web session or TV sign-in), the feed is the account's own; if that's refused, the public one.
+                val signedIn = c.account.shortsReader()?.let { (client, auth) ->
+                    runCatching { YouTubeWeb.shortsFeed(shortsToken, seed, auth, client) }.getOrNull()
+                }
+                val fetched: Pair<List<VideoItem>, String?> = signedIn
+                    ?: runCatching { YouTubeWeb.shortsFeed(shortsToken, seed) }
+                        .getOrElse { emptyList<VideoItem>() to null }
+                val (items, nextToken) = fetched
                 shortsToken = nextToken
                 _shortsShelf.update { cur ->
                     val merged = appendUniqueVideos(cur.videos, items)
@@ -689,9 +716,16 @@ fun TvHome(
     val regular = remember(forYouVideos) { forYouVideos.filter { !it.isShort } }
     val subsVideos = remember(subsFeed) { subsFeed.filter { !it.isShort } }
 
+    // Featured Stage: resume the most recent episode in progress, otherwise
+    // spotlight the first recommendation. Categories keep their own shelves.
+    val featuredPair = if (showAll) {
+        continueWatching.firstOrNull() ?: regular.firstOrNull()?.let { it to null }
+    } else null
+    val featuredVideo = featuredPair?.first
+    val featuredProgress = featuredPair?.second
+
     val firstShelfKey = when {
-        continueWatching.isNotEmpty() -> "continue"
-        regular.isNotEmpty() -> "foryou"
+        featuredVideo != null -> "hero"
         subsVideos.isNotEmpty() -> "subs"
         shortsShelf.videos.isNotEmpty() -> "shorts"
         watchAgain.isNotEmpty() -> "watch_again"
@@ -726,10 +760,7 @@ fun TvHome(
 
     Box(Modifier.fillMaxSize()) {
         if (showAll && forYou.loading && regular.isEmpty() && continueWatching.isEmpty() && allShelves.isEmpty()) {
-            Text(
-                "Loading…", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.Center),
-            )
+            TvHomeLoading()
             return@Box
         }
         LazyColumn(
@@ -743,7 +774,9 @@ fun TvHome(
                 // requesters are always attached.
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(end = 72.dp).horizontalScroll(rememberScrollState()),
+                    // Keep the chip viewport clear of the floating account pill
+                    // in the top-right corner; padding must sit outside the scroll.
+                    modifier = Modifier.fillMaxWidth().padding(end = 72.dp).horizontalScroll(rememberScrollState()),
                 ) {
                     chips.forEachIndexed { index, def ->
                         TvChip(
@@ -758,6 +791,21 @@ fun TvHome(
                                 ),
                         ) { chipLabel = def.label }
                     }
+                }
+            }
+
+            if (showAll && featuredVideo != null) {
+                item(key = "featured") {
+                    val queue = when {
+                        continueWatching.any { it.first.id == featuredVideo.id } -> continueWatching.map { it.first }
+                        else -> regular
+                    }
+                    TvFeatured(
+                        video = featuredVideo,
+                        progress = featuredProgress,
+                        memoryKey = if (firstShelfKey == "hero") "home:first" else "home:hero",
+                        onClick = { onPlay(featuredVideo, queue) },
+                    )
                 }
             }
 
@@ -799,7 +847,18 @@ fun TvHome(
             if (showAll && subscriptions.isNotEmpty()) {
                 item(key = "channels") {
                     Column {
-                        Text("Your channels", fontSize = 27.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
+                        Row(
+                            Modifier.padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.width(4.dp).height(20.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(StreamTubeTheme.extra.brand),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Your channels", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        }
                         val circlesState = rememberLazyListState()
                         val circlesScope = rememberCoroutineScope()
                         val circleFocuserMap = remember { mutableMapOf<String, FocusRequester>() }
@@ -913,7 +972,9 @@ fun TvHome(
                 when {
                     state.loading && state.shelves.isEmpty() -> {
                         item(key = "cat-loading") {
-                            Text("Loading…", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(30.dp)) {
+                                repeat(3) { TvShelfSkeleton() }
+                            }
                         }
                     }
                     state.error != null && state.shelves.isEmpty() -> {
@@ -974,5 +1035,144 @@ fun TvHome(
                 }
             }
         }
+    }
+}
+
+/** Wide featured stage at the top of TV Home: panoramic art, scrim and an ember play CTA. */
+@Composable
+private fun TvFeatured(
+    video: VideoItem,
+    progress: Float?,
+    memoryKey: String,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val memory = LocalTvFocusMemory.current
+    val focusRequester = tvFocusKey(memoryKey)
+    val resuming = progress != null && progress in 0.02f..0.95f
+    val meta = listOfNotNull(
+        video.channelName.ifBlank { null },
+        video.viewCount.takeIf { it >= 0 }?.let { Format.views(it) },
+        video.uploadedText,
+    ).joinToString("  •  ")
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(320.dp)
+            .focusRequester(focusRequester)
+            .onFocusChanged {
+                val now = it.isFocused || it.hasFocus
+                focused = now
+                if (now) memory?.lastKey = memoryKey
+            }
+            .clip(RoundedCornerShape(24.dp))
+            .border(
+                width = if (focused) 3.dp else 0.dp,
+                color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
+                shape = RoundedCornerShape(24.dp),
+            )
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .tvActivateOnCenter(onClick)
+            .focusable()
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = video.thumbnail,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 0.88f),
+                    0.48f to Color.Black.copy(alpha = 0.46f),
+                    1f to Color.Black.copy(alpha = 0.12f),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.10f),
+                    1f to Color.Black.copy(alpha = 0.72f),
+                ),
+            ),
+        )
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.66f).padding(start = 36.dp, end = 16.dp, bottom = 30.dp),
+        ) {
+            Text(
+                if (resuming) "Continue watching" else "Featured tonight",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = StreamTubeTheme.extra.brass,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                video.title,
+                fontSize = 36.sp,
+                lineHeight = 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    meta,
+                    fontSize = 16.sp,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(23.dp))
+                    .background(StreamTubeTheme.extra.brand)
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = StreamTubeTheme.extra.onBrand,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (resuming) "Resume" else "Play now",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StreamTubeTheme.extra.onBrand,
+                )
+            }
+        }
+        if (resuming) {
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(progress!!.coerceIn(0f, 1f)).height(4.dp).background(StreamTubeTheme.extra.brand))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHomeLoading() {
+    Column(
+        Modifier.fillMaxSize().padding(bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(30.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(6) {
+                Box(Modifier.width(128.dp).height(38.dp).shimmer(RoundedCornerShape(19.dp)))
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(320.dp).shimmer(RoundedCornerShape(24.dp)))
+        TvShelfSkeleton()
+        TvShelfSkeleton()
     }
 }

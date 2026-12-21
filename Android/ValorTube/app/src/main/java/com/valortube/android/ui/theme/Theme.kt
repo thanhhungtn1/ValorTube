@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.valortube.android.data.prefs.AppSettings
 
-/** Colors outside Material's scheme that the YouTube-style UI needs. */
+/** Colors outside Material's scheme: Ember & Brass brand accents and UI tones. */
 @Immutable
 data class ExtraColors(
     val isDark: Boolean,
@@ -44,50 +44,72 @@ data class ExtraColors(
     val live: Color,
     val subscribe: Color,
     val onSubscribe: Color,
+    /** Fixed brand ember for wordmark, hero CTAs and marquee moments. */
+    val brand: Color = Color(0xFFF0642D),
+    val onBrand: Color = Color(0xFF1C110A),
+    val brass: Color = Color(0xFFD6A756),
+    val heroScrim: Color = Color(0xFF100E0C),
 )
 
 val LocalExtraColors = staticCompositionLocalOf {
-    ExtraColors(true, Color.Gray, Color.DarkGray, Color.White, Color.Black, Color.DarkGray, Color.DarkGray, Color.Black, Color.Red, Color.White, Color.Black)
+    ExtraColors(
+        isDark = true,
+        textSecondary = Color(0xFFB7AA9C),
+        chip = Color(0x14FFFFFF),
+        chipSelected = Color(0xFFF5EFE6),
+        onChipSelected = Color(0xFF100E0C),
+        divider = Color(0x1AFFFFFF),
+        skeleton = Color(0x14FFFFFF),
+        badge = Color(0xCC000000),
+        live = Color(0xFFE5484D),
+        subscribe = Color(0xFFF0642D),
+        onSubscribe = Color(0xFF1C110A),
+        brand = Color(0xFFF0642D),
+        onBrand = Color(0xFF1C110A),
+        brass = Color(0xFFD6A756),
+        heroScrim = Color(0xFF100E0C),
+    )
 }
 
 object StreamTubeTheme {
     val extra: ExtraColors @Composable get() = LocalExtraColors.current
 }
 
-private fun onColorFor(c: Color) = if (c.luminance() > 0.55f) Color(0xFF0F0F0F) else Color.White
+/** Ember, amber and brass are bright enough to carry dark ink; deep user accents carry white. */
+private fun onColorFor(c: Color) = if (c.luminance() > 0.28f) Color(0xFF1A120D) else Color.White
 
 /**
- * ytm-rs design tokens (dark glass over artwork): bg #0C0A0E, panel
- * #16121C, glass bar #18141E, dim text #B2ACBA. AMOLED keeps pure black.
+ * Ember & Brass design tokens: warm charcoal, cream ink, ember primary and
+ * brass secondary. AMOLED keeps pure black with warm panels.
  */
 private fun darkScheme(accent: Color, amoled: Boolean): ColorScheme {
-    val bg = if (amoled) Color.Black else Color(0xFF0C0A0E)
+    val bg = if (amoled) Color.Black else Color(0xFF100E0C)
     return darkColorScheme(
         primary = accent,
         onPrimary = onColorFor(accent),
         primaryContainer = accent.copy(alpha = 0.22f).compositeOver(bg),
-        onPrimaryContainer = Color.White,
-        secondary = Color(0xFF3EA6FF),
-        onSecondary = Color.Black,
-        secondaryContainer = Color(0xFF241E33),
-        onSecondaryContainer = Color(0xFFF2F0F5),
+        onPrimaryContainer = Color(0xFFF5EFE6),
+        secondary = Color(0xFFD6A756),
+        onSecondary = Color(0xFF1C110A),
+        secondaryContainer = Color(0xFF33261C),
+        onSecondaryContainer = Color(0xFFF5EFE6),
         tertiary = accent,
         background = bg,
-        onBackground = Color(0xFFF2F0F5),
+        onBackground = Color(0xFFF5EFE6),
         surface = bg,
-        onSurface = Color(0xFFF2F0F5),
-        surfaceVariant = Color(0xFF241E33),
-        onSurfaceVariant = Color(0xFFB2ACBA),
-        surfaceContainerLowest = bg,
-        surfaceContainerLow = if (amoled) Color(0xFF0A0A0A) else Color(0xFF120E18),
-        surfaceContainer = if (amoled) Color(0xFF121212) else Color(0xFF16121C),
-        surfaceContainerHigh = if (amoled) Color(0xFF1A1A1A) else Color(0xFF1C1626),
-        surfaceContainerHighest = if (amoled) Color(0xFF222222) else Color(0xFF241E33),
-        inverseSurface = Color(0xFFF2F0F5),
-        inverseOnSurface = Color(0xFF0C0A0E),
-        outline = Color(0xFF4A4258),
-        outlineVariant = Color(0xFF2E2838),
-        error = Color(0xFFFF6B6B),
+        onSurface = Color(0xFFF5EFE6),
+        surfaceVariant = Color(0xFF26201B),
+        onSurfaceVariant = Color(0xFFB7AA9C),
+        surfaceContainerLowest = if (amoled) Color.Black else Color(0xFF0C0A08),
+        surfaceContainerLow = if (amoled) Color(0xFF0A0908) else Color(0xFF151210),
+        surfaceContainer = if (amoled) Color(0xFF12100E) else Color(0xFF1C1815),
+        surfaceContainerHigh = if (amoled) Color(0xFF1B1714) else Color(0xFF26201B),
+        surfaceContainerHighest = if (amoled) Color(0xFF231E1A) else Color(0xFF302822),
+        inverseSurface = Color(0xFFF5EFE6),
+        inverseOnSurface = Color(0xFF1A1613),
+        outline = Color(0xFF5A4B3E),
+        outlineVariant = Color(0xFF332A23),
+        error = Color(0xFFFF8A80),
         scrim = Color.Black,
     )
 }
@@ -95,29 +117,29 @@ private fun darkScheme(accent: Color, amoled: Boolean): ColorScheme {
 private fun lightScheme(accent: Color): ColorScheme = lightColorScheme(
     primary = accent,
     onPrimary = onColorFor(accent),
-    primaryContainer = accent.copy(alpha = 0.14f).compositeOver(Color.White),
-    onPrimaryContainer = Color(0xFF0F0F0F),
-    secondary = Color(0xFF065FD4),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF2F2F2),
-    onSecondaryContainer = Color(0xFF0F0F0F),
+    primaryContainer = accent.copy(alpha = 0.14f).compositeOver(Color(0xFFFBF8F2)),
+    onPrimaryContainer = Color(0xFF1A1613),
+    secondary = Color(0xFF8A6424),
+    onSecondary = Color(0xFFFFF7EC),
+    secondaryContainer = Color(0xFFF0E3CA),
+    onSecondaryContainer = Color(0xFF2A1F0C),
     tertiary = accent,
-    background = Color.White,
-    onBackground = Color(0xFF0F0F0F),
-    surface = Color.White,
-    onSurface = Color(0xFF0F0F0F),
-    surfaceVariant = Color(0xFFF2F2F2),
-    onSurfaceVariant = Color(0xFF606060),
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF9F9F9),
-    surfaceContainer = Color(0xFFF2F2F2),
-    surfaceContainerHigh = Color(0xFFEBEBEB),
-    surfaceContainerHighest = Color(0xFFE5E5E5),
-    inverseSurface = Color(0xFF0F0F0F),
-    inverseOnSurface = Color.White,
-    outline = Color(0xFFCCCCCC),
-    outlineVariant = Color(0xFFE5E5E5),
-    error = Color(0xFFCC0000),
+    background = Color(0xFFFBF8F2),
+    onBackground = Color(0xFF1A1613),
+    surface = Color(0xFFFBF8F2),
+    onSurface = Color(0xFF1A1613),
+    surfaceVariant = Color(0xFFF3EEE6),
+    onSurfaceVariant = Color(0xFF6E6258),
+    surfaceContainerLowest = Color(0xFFFFFDF9),
+    surfaceContainerLow = Color(0xFFF7F2EA),
+    surfaceContainer = Color(0xFFF0E9DF),
+    surfaceContainerHigh = Color(0xFFE8DFD3),
+    surfaceContainerHighest = Color(0xFFDFD5C7),
+    inverseSurface = Color(0xFF1A1613),
+    inverseOnSurface = Color(0xFFFBF8F2),
+    outline = Color(0xFFB8AA9B),
+    outlineVariant = Color(0xFFDED4C6),
+    error = Color(0xFFB3261E),
 )
 
 private fun Color.compositeOver(bg: Color): Color {
@@ -136,6 +158,9 @@ val InterFamily = FontFamily(
 )
 
 val AppTypography = Typography(
+    displayLarge = TextStyle(fontFamily = InterFamily, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp),
+    displayMedium = TextStyle(fontFamily = InterFamily, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
+    displaySmall = TextStyle(fontFamily = InterFamily, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
     headlineLarge = TextStyle(fontFamily = InterFamily, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
     headlineMedium = TextStyle(fontFamily = InterFamily, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
     headlineSmall = TextStyle(fontFamily = InterFamily, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
@@ -151,10 +176,10 @@ val AppTypography = Typography(
 )
 
 val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(18.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
@@ -185,31 +210,34 @@ fun StreamTubeTheme(settings: AppSettings, accentOverride: Color? = null, conten
     var scheme = if (dark) darkScheme(accent, settings.amoled) else lightScheme(accent)
     if (accentOverride == null && settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // Material You supplies selection/focus accents only; the warm Ember &
+        // Brass surfaces and ink stay intact so the app keeps its identity.
         scheme = scheme.copy(
-            primary = dyn.primary, onPrimary = dyn.onPrimary,
-            primaryContainer = dyn.primaryContainer, onPrimaryContainer = dyn.onPrimaryContainer,
-            secondaryContainer = dyn.secondaryContainer, onSecondaryContainer = dyn.onSecondaryContainer,
-            tertiary = dyn.tertiary,
-        )
-        if (!settings.amoled) scheme = scheme.copy(
-            background = dyn.surface, surface = dyn.surface,
-            surfaceContainer = dyn.surfaceContainer, surfaceContainerHigh = dyn.surfaceContainerHigh,
-            surfaceContainerLow = dyn.surfaceContainerLow, surfaceContainerHighest = dyn.surfaceContainerHighest,
-            surfaceVariant = dyn.surfaceVariant,
+            primary = dyn.primary, onPrimary = if (dyn.primary.luminance() > 0.28f) Color(0xFF1A120D) else dyn.onPrimary,
+            primaryContainer = dyn.primary.copy(alpha = 0.20f).compositeOver(scheme.background),
+            onPrimaryContainer = scheme.onBackground,
+            secondary = scheme.secondary, onSecondary = scheme.onSecondary,
+            tertiary = dyn.primary,
+            surfaceTint = dyn.primary,
         )
     }
+    val brand = Color(0xFFF0642D)
     val extra = ExtraColors(
         isDark = dark,
         textSecondary = scheme.onSurfaceVariant,
-        chip = if (dark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
-        chipSelected = if (dark) Color(0xFFF1F1F1) else Color(0xFF0F0F0F),
-        onChipSelected = if (dark) Color(0xFF0F0F0F) else Color.White,
-        divider = if (dark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f),
-        skeleton = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f),
-        badge = Color.Black.copy(alpha = 0.8f),
-        live = Color(0xFFCC0000),
-        subscribe = if (dark) Color(0xFFF1F1F1) else Color(0xFF0F0F0F),
-        onSubscribe = if (dark) Color(0xFF0F0F0F) else Color.White,
+        chip = if (dark) Color(0xFFF5EFE6).copy(alpha = 0.08f) else Color(0xFF1A1613).copy(alpha = 0.05f),
+        chipSelected = if (dark) Color(0xFFF5EFE6) else Color(0xFF1A1613),
+        onChipSelected = if (dark) Color(0xFF1A1613) else Color(0xFFFBF8F2),
+        divider = if (dark) Color(0xFFF5EFE6).copy(alpha = 0.10f) else Color(0xFF1A1613).copy(alpha = 0.10f),
+        skeleton = if (dark) Color(0xFFF5EFE6).copy(alpha = 0.07f) else Color(0xFF1A1613).copy(alpha = 0.07f),
+        badge = Color(0xCC120F0C),
+        live = Color(0xFFE5484D),
+        subscribe = brand,
+        onSubscribe = Color(0xFF1C110A),
+        brand = brand,
+        onBrand = Color(0xFF1C110A),
+        brass = Color(0xFFD6A756),
+        heroScrim = if (dark) Color(0xFF100E0C) else Color(0xFF1A1613),
     )
     CompositionLocalProvider(LocalExtraColors provides extra) {
         MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes) {

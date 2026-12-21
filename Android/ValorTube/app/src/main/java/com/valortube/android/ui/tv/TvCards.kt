@@ -57,7 +57,9 @@ import coil3.compose.AsyncImage
 import com.valortube.android.AppContainer
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.player.MediaSources
+import com.valortube.android.ui.components.shimmer
 import com.valortube.android.ui.screens.watch.VideoSurface
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -178,11 +180,11 @@ fun TvCard(
                     if (container != null && preview != null) preview.onFocus(scope, container, video, false)
                 }
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .border(
                 width = if (shownFocused) 3.dp else 0.dp,
-                color = if (shownFocused) MaterialTheme.colorScheme.primary else Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+                color = if (shownFocused) StreamTubeTheme.extra.brand else Color.Transparent,
+                shape = RoundedCornerShape(16.dp),
             )
             .background(if (shownFocused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background)
             .focusRequester(focusRequester)
@@ -198,32 +200,32 @@ fun TvCard(
         Column(Modifier.padding(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             if (showPreview) {
-                VideoSurface(player = preview!!.player, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
+                VideoSurface(player = preview!!.player, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)))
             } else {
                 AsyncImage(
                     model = video.thumbnail,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
             }
             if (video.isLive) {
                 Text(
-                    "LIVE", fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    "LIVE", fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Bold, color = Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(if (compact) 6.dp else 8.dp)
-                        .clip(RoundedCornerShape(5.dp)).background(Color(0xFFFF0033)).padding(horizontal = 7.dp, vertical = 3.dp),
+                        .clip(RoundedCornerShape(6.dp)).background(StreamTubeTheme.extra.live).padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             } else if (video.durationSec > 0) {
                 Text(
-                    Format.duration(video.durationSec), fontSize = if (compact) 11.sp else 13.sp, color = Color.White,
+                    Format.duration(video.durationSec), fontSize = if (compact) 11.sp else 12.sp, color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(if (compact) 6.dp else 8.dp)
-                        .clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.82f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.80f)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
             if (progress != null && progress > 0f && progress < 1f) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.35f))) {
-                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(5.dp).background(MaterialTheme.colorScheme.primary))
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.30f))) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(5.dp).background(StreamTubeTheme.extra.brand))
                 }
             }
         }
@@ -273,11 +275,11 @@ fun TvShortCard(
                 focused = isFocused
                 if (isFocused && memoryKey != null && memory != null) memory.lastKey = memoryKey
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .border(
                 width = if (focused) 3.dp else 0.dp,
-                color = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+                color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
+                shape = RoundedCornerShape(16.dp),
             )
             .padding(4.dp)
             .focusRequester(focusRequester)
@@ -295,9 +297,9 @@ fun TvShortCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             )
             Text(
-                "Shorts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                "Shorts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StreamTubeTheme.extra.onBrand,
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                    .clip(RoundedCornerShape(5.dp)).background(Color(0xFFFF0033)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    .clip(RoundedCornerShape(6.dp)).background(StreamTubeTheme.extra.brand).padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
         Text(
@@ -335,7 +337,7 @@ fun TvChannelCircle(
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(76.dp).clip(CircleShape)
-                .border(if (focused) 3.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                .border(if (focused) 3.dp else 0.dp, StreamTubeTheme.extra.brand, CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )
         Spacer(Modifier.height(8.dp))
@@ -362,12 +364,13 @@ fun TvRowCard(
                 focused = isFocused
                 if (isFocused && memoryKey != null && memory != null) memory.lastKey = memoryKey
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .border(
                 width = if (focused) 3.dp else 0.dp,
-                color = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-                shape = RoundedCornerShape(14.dp),
+                color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
+                shape = RoundedCornerShape(16.dp),
             )
+            .background(if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
             .padding(10.dp)
             .focusRequester(focusRequester)
             .focusable()
@@ -450,7 +453,18 @@ fun TvShelf(
     }
     Column {
         if (title.isNotBlank()) {
-            Text(title, fontSize = 27.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
+            Row(
+                Modifier.padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.width(4.dp).height(20.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(StreamTubeTheme.extra.brand),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            }
         }
         LazyRow(
             state = rowState,
@@ -503,10 +517,42 @@ fun TvShelf(
                         Modifier.width(72.dp).height(140.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp, color = StreamTubeTheme.extra.brand)
                     }
                 }
             }
+        }
+    }
+}
+
+/** Placeholder card matching [TvCard]'s footprint so shelves don't jump when data lands. */
+@Composable
+fun TvCardSkeleton(
+    cardWidth: Dp = 244.dp,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.width(cardWidth).padding(6.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .shimmer(RoundedCornerShape(12.dp)),
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth(0.9f).height(14.dp).shimmer(RoundedCornerShape(6.dp)))
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth(0.58f).height(12.dp).shimmer(RoundedCornerShape(6.dp)))
+    }
+}
+
+/** One shelf placeholder: title bar + a row of skeleton cards. */
+@Composable
+fun TvShelfSkeleton(itemCount: Int = 4) {
+    Column {
+        Box(Modifier.padding(bottom = 18.dp).width(180.dp).height(20.dp).shimmer(RoundedCornerShape(6.dp)))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            repeat(itemCount) { TvCardSkeleton() }
         }
     }
 }

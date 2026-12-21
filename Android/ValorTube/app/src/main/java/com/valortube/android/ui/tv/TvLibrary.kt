@@ -93,6 +93,7 @@ import com.valortube.android.data.model.VideoItem
 import com.valortube.android.ui.describe
 import com.valortube.android.ui.screens.account.WebSignInScreen
 import com.valortube.android.ui.screens.watch.VideoSurface
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -345,7 +346,7 @@ fun TvShortsViewer(
     val railFocus = remember { FocusRequester() }
     val ratingFlow = remember(video.id) { container.engagement.rating(video.id) }
     val rating by ratingFlow.collectAsState(initial = Rating.None)
-    val details = state.details
+    val details = state.details?.takeIf { it.id == video.id }
 
     LaunchedEffect(index) {
         container.player.play(videos[index], videos)
@@ -382,7 +383,9 @@ fun TvShortsViewer(
                 VideoSurface(
                     player = container.player.player,
                     modifier = Modifier.fillMaxSize(),
-                    zoom = !commentsOpen,
+                    // Shorts are portrait: fit the whole vertical frame inside the TV
+                    // viewport (letterboxed) instead of zoom-cropping it to fill 16:9.
+                    zoom = false,
                     captionScale = settings.captionScale * 1.2f,
                     captionBackground = settings.captionBackground,
                     useSurfaceView = true,
@@ -428,7 +431,7 @@ fun TvShortsViewer(
                     Column(
                         Modifier.align(Alignment.BottomStart).padding(start = 48.dp, bottom = 44.dp, end = 200.dp),
                     ) {
-                        Text(video.title, fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White)
+                        Text(details?.title?.takeIf { it.isNotBlank() } ?: video.title, fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White)
                         Spacer(Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(
@@ -475,7 +478,7 @@ private fun TvShortsProgressBar(container: AppContainer, modifier: Modifier = Mo
     val progress by container.player.progress.collectAsState()
     val frac = if (progress.durationMs > 0) (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) else 0f
     Box(modifier.fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.25f))) {
-        Box(Modifier.fillMaxWidth(frac).height(5.dp).background(MaterialTheme.colorScheme.primary))
+        Box(Modifier.fillMaxWidth(frac).height(5.dp).background(StreamTubeTheme.extra.brand))
     }
 }
 
@@ -785,12 +788,12 @@ private fun TvAccountButton(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(28.dp)
     val bg = when {
-        focused -> MaterialTheme.colorScheme.primary
-        emphasis -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+        focused -> StreamTubeTheme.extra.brand
+        emphasis -> StreamTubeTheme.extra.brand.copy(alpha = 0.88f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val fg = when {
-        focused || emphasis -> MaterialTheme.colorScheme.onPrimary
+        focused || emphasis -> StreamTubeTheme.extra.onBrand
         else -> MaterialTheme.colorScheme.onSurface
     }
     Row(

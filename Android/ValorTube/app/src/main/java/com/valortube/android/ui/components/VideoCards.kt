@@ -72,7 +72,7 @@ fun rememberBranding(video: VideoItem): Branding {
 }
 
 @Composable
-fun thumbnailShape(): Shape = if (LocalSettings.current.roundedThumbnails) RoundedCornerShape(12.dp) else RectangleShape
+fun thumbnailShape(): Shape = if (LocalSettings.current.roundedThumbnails) RoundedCornerShape(16.dp) else RectangleShape
 
 @Composable
 fun VideoThumbnail(
@@ -117,8 +117,8 @@ fun VideoThumbnail(
             }
         }
         if (progress > 0.01f) {
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.35f)))
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(MaterialTheme.colorScheme.primary))
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.32f)))
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(StreamTubeTheme.extra.brand))
         }
         overlay()
     }
@@ -130,7 +130,7 @@ private fun metaLine(v: VideoItem, hideViews: Boolean, includeChannel: Boolean):
     return Format.meta(if (includeChannel) v.channelName else null, views, time)
 }
 
-/** Full-width YouTube-style card: thumbnail, avatar, title and meta line. */
+/** Feed card: 16:9 thumbnail, semibold title and one calm meta line. */
 @Composable
 fun VideoCard(
     video: VideoItem,
@@ -140,70 +140,45 @@ fun VideoCard(
     edgeToEdge: Boolean = false,
 ) {
     val actions = LocalActions.current
-    val c = LocalContainer.current
     val s = LocalSettings.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val branding = rememberBranding(video)
     val rounded = s.roundedThumbnails && !edgeToEdge
     Column(
         modifier.fillMaxWidth().combinedClickable(
             onClick = { if (video.isShort && !s.shortsInRegularPlayer) actions.openShort(video) else actions.playVideo(video, queue) },
             onLongClick = { actions.showVideoMenu(video) },
-        ).padding(bottom = 20.dp)
+        ).padding(bottom = 18.dp)
     ) {
         VideoThumbnail(
             video,
-            Modifier.padding(horizontal = if (rounded) 12.dp else 0.dp),
-            shape = if (rounded) RoundedCornerShape(12.dp) else RectangleShape,
+            Modifier.padding(horizontal = if (rounded) 16.dp else 0.dp),
+            shape = if (rounded) RoundedCornerShape(16.dp) else RectangleShape,
             thumbnailOverride = branding.thumbnail,
             progress = progress,
         )
-        Row(Modifier.padding(start = 6.dp, top = 6.dp)) {
-            if (!s.hideChannelAvatars) {
-                val openChannel: () -> Unit = when {
-                    video.channelUrl.isNotBlank() -> ({ actions.openChannel(video.channelUrl, video.channelName) })
-                    else -> ({
-                        scope.launch {
-                            val url = runCatching { c.youtube.video(video.id).channelUrl }.getOrNull()
-                            if (!url.isNullOrBlank()) actions.openChannel(url, video.channelName)
-                            else actions.toast("Couldn't open the channel")
-                        }
-                    })
-                }
-                Box(
-                    Modifier.size(48.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .clickable(onClick = openChannel),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Some feeds send no avatar for a few channels: look it up instead of leaving a blank circle.
-                    val avatar by androidx.compose.runtime.produceState(video.channelAvatar ?: c.youtube.knownAvatar(video.channelUrl), video.channelUrl) {
-                        if (value == null) value = c.youtube.channelAvatar(video.channelUrl)
-                    }
-                    Avatar(avatar, 36.dp)
-                }
-                Spacer(Modifier.width(6.dp))
-            } else {
-                Spacer(Modifier.width(6.dp))
-            }
-            Column(Modifier.weight(1f).padding(top = 7.dp)) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f).padding(top = 2.dp)) {
                 Text(
                     branding.title ?: video.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        metaLine(video, s.hideViewCounts, includeChannel = true),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    metaLine(video, s.hideViewCounts, includeChannel = true),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
-            IconButton(onClick = { actions.showVideoMenu(video) }, modifier = Modifier.offset(y = (-8).dp)) {
-                Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp))
+            IconButton(
+                onClick = { actions.showVideoMenu(video) },
+                modifier = Modifier.size(48.dp).offset(y = (-12).dp),
+            ) {
+                Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -239,7 +214,7 @@ fun VideoRow(
         if (leading != null) { Box(Modifier.align(Alignment.CenterVertically)) { leading() }; Spacer(Modifier.width(4.dp)) }
         VideoThumbnail(
             video, Modifier.width(168.dp),
-            shape = RoundedCornerShape(if (s.roundedThumbnails) 8.dp else 0.dp),
+            shape = RoundedCornerShape(if (s.roundedThumbnails) 12.dp else 0.dp),
             thumbnailOverride = branding.thumbnail, progress = progress,
         )
         Spacer(Modifier.width(12.dp))
@@ -282,7 +257,10 @@ fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modi
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
-            Text(branding.title ?: video.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val title = branding.title ?: video.title
+            if (title.isNotBlank()) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             if (!s.hideViewCounts && video.viewCount >= 0) {
                 Text(Format.views(video.viewCount), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
             }
@@ -370,12 +348,13 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
     val extra = StreamTubeTheme.extra
     val bg by androidx.compose.animation.animateColorAsState(if (subscribed) extra.chip else extra.subscribe, label = "subBg")
     val fg by androidx.compose.animation.animateColorAsState(if (subscribed) MaterialTheme.colorScheme.onSurface else extra.onSubscribe, label = "subFg")
-    androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg) {
+    androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = bg, contentColor = fg) {
         androidx.compose.animation.AnimatedContent(subscribed, label = "sub") { sub ->
             Text(
                 if (sub) "Subscribed" else "Subscribe",
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = if (compact) 14.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 7.dp else 10.dp),
             )
         }
     }
@@ -395,16 +374,12 @@ fun ContentItemRow(item: ContentItem, progress: Map<String, Float>, videos: List
 
 @Composable
 fun VideoCardSkeleton(rounded: Boolean = LocalSettings.current.roundedThumbnails) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-        Box(Modifier.padding(horizontal = if (rounded) 12.dp else 0.dp).fillMaxWidth().aspectRatio(16f / 9f).shimmer(if (rounded) RoundedCornerShape(12.dp) else RectangleShape))
-        Row(Modifier.padding(12.dp)) {
-            Box(Modifier.size(36.dp).shimmer(RoundedCornerShape(50)))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth(0.92f).height(14.dp).shimmer())
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.6f).height(12.dp).shimmer())
-            }
+    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+        Box(Modifier.padding(horizontal = if (rounded) 16.dp else 0.dp).fillMaxWidth().aspectRatio(16f / 9f).shimmer(if (rounded) RoundedCornerShape(16.dp) else RectangleShape))
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+            Box(Modifier.fillMaxWidth(0.92f).height(14.dp).shimmer())
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(0.62f).height(12.dp).shimmer())
         }
     }
 }
@@ -426,10 +401,12 @@ fun VideoRowSkeleton() {
 
 @Composable
 fun ShortsShelfHeader(modifier: Modifier = Modifier) {
-    Row(modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(com.valortube.android.ui.icons.AppIcons.Shorts, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+    Row(modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(com.valortube.android.ui.icons.AppIcons.Shorts, null, tint = StreamTubeTheme.extra.brand, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Shorts", style = MaterialTheme.typography.titleLarge)
+        Text("Shorts", style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold))
+        Spacer(Modifier.width(8.dp))
+        Text("Quick vertical picks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

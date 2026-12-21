@@ -48,10 +48,10 @@ enum class SbCategory(val key: String, val label: String, val description: Strin
 }
 
 val ACCENTS = listOf(
-    0xFFFF0033 to "Red",
+    0xFFF0642D to "Ember",
+    0xFFD6A756 to "Brass",
     0xFF3EA6FF to "Blue",
     0xFF2BA640 to "Green",
-    0xFFFFA000 to "Amber",
     0xFFAB47BC to "Purple",
     0xFF00BFA5 to "Teal",
     0xFFF0307E to "Pink",
@@ -63,7 +63,7 @@ data class AppSettings(
     val theme: String = "system",
     val amoled: Boolean = false,
     val dynamicColor: Boolean = false,
-    val accent: Long = 0xFFFF3048,
+    val accent: Long = 0xFFF0642D,
     val roundedThumbnails: Boolean = true,
     val startPage: String = "home",
     /** auto | phone | tv | car — forces a form-factor UI on misreporting devices. */

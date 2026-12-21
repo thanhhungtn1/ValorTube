@@ -147,7 +147,7 @@ class LibraryDbTest {
         assertEquals(SubscriptionFormats.Format.StreamTube, SubscriptionFormats.detect(json))
 
         settings.resetAll()
-        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == 0xFFFF3048 }
+        awaitSettings { it.blockedKeywords.isEmpty() && it.accent == 0xFFF0642D }
         val fresh = AppDatabase.build(context, inMemory = true)
         try {
             val r = FullBackup.restore(json, fresh, settings)

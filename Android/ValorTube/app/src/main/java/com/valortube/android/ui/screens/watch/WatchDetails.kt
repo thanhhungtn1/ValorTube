@@ -166,10 +166,10 @@ fun WatchDetails(
 
     LazyVerticalGrid(columns, modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().clickable { if (d != null) onPanel(WatchPanel.Description) }.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { if (d != null) onPanel(WatchPanel.Description) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    branding.title ?: v.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    branding.title ?: v.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 25.sp),
+                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
                 val views = if (settings.hideViewCounts) null else if (v.isLive) Format.watching(d?.viewCount ?: v.viewCount) else Format.views(d?.viewCount ?: v.viewCount)
@@ -184,28 +184,35 @@ fun WatchDetails(
         }
         item(key = "channel", span = { GridItemSpan(maxLineSpan) }) {
             Row(
-                Modifier.fillMaxWidth().clickable { actions.openChannel(v.channelUrl, v.channelName) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(d?.channelAvatar ?: v.channelAvatar, 40.dp)
-                Spacer(Modifier.width(12.dp))
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(v.channelName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-                    if (d?.channelVerified == true) VerifiedBadge()
-                    if (!settings.hideSubscriberCounts && (d?.channelSubscribers ?: -1) >= 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(Format.compact(d!!.channelSubscribers), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                        .clickable { actions.openChannel(v.channelUrl, v.channelName) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(d?.channelAvatar ?: v.channelAvatar, 42.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(v.channelName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                        if (d?.channelVerified == true) VerifiedBadge()
+                        if (!settings.hideSubscriberCounts && (d?.channelSubscribers ?: -1) >= 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(Format.compact(d!!.channelSubscribers), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                CtaGlowBox(manager, cues, enabled = !subscribed, predicate = { it.subscribe }, shape = RoundedCornerShape(18.dp)) {
+                Spacer(Modifier.width(10.dp))
+                CtaGlowBox(manager, cues, enabled = !subscribed, predicate = { it.subscribe }, shape = RoundedCornerShape(20.dp)) {
                     SubscribeButton(subscribed, { vm.toggleSubscribe() })
                 }
             }
         }
         item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -249,17 +256,17 @@ fun WatchDetails(
         }
         val chapters = d?.chapters.orEmpty()
         if (chapters.isNotEmpty() && !settings.hideChapters) item(key = "chapters", span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Chapters", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Column(Modifier.padding(top = 8.dp, bottom = 10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Chapters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { onPanel(WatchPanel.Chapters) }) { Text("View all") }
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(chapters) { ch ->
-                        Column(Modifier.width(150.dp).clip(RoundedCornerShape(8.dp)).clickable { manager.seekTo(ch.startSec * 1000) }) {
-                            AsyncImage(ch.thumbnail ?: d?.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(StreamTubeTheme.extra.skeleton))
-                            Spacer(Modifier.height(4.dp))
-                            Text(ch.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.width(156.dp).clip(RoundedCornerShape(12.dp)).clickable { manager.seekTo(ch.startSec * 1000) }) {
+                            AsyncImage(ch.thumbnail ?: d?.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(StreamTubeTheme.extra.skeleton))
+                            Spacer(Modifier.height(6.dp))
+                            Text(ch.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(Format.position(ch.startSec * 1000), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
@@ -277,12 +284,14 @@ fun WatchDetails(
 
 
 /** Height shared by every pill in the action row, so they sit on one line. */
-private val PillHeight = 36.dp
+private val PillHeight = 42.dp
 
 @Composable
 private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
-    val extra = StreamTubeTheme.extra
-    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.chip, label = "pillBg")
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        label = "pillBg",
+    )
     Row(
         Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(bg)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
@@ -290,7 +299,7 @@ private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = fal
     ) {
         Icon(icon, null, Modifier.size(20.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
         Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -305,7 +314,11 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
     LaunchedEffect(liked) { if (liked) { likeScale.animateTo(1.3f, tween(110)); likeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy)) } }
     LaunchedEffect(disliked) { if (disliked) { dislikeScale.animateTo(1.3f, tween(110)); dislikeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy)) } }
     val shownLikes = if (likes >= 0) likes + (if (liked) 1 else 0) else -1
-    Row(Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(extra.chip), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onLike).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Remove like" else "Like", Modifier.size(20.dp).scale(likeScale.value))
             if (shownLikes >= 0) { Spacer(Modifier.width(6.dp)); Text(Format.compact(shownLikes), style = MaterialTheme.typography.labelLarge) }
@@ -362,12 +375,13 @@ private fun GlowBox(active: Boolean, shape: androidx.compose.ui.graphics.Shape, 
 @Composable
 private fun CommentsTeaser(count: String?, first: com.valortube.android.data.innertube.WebComment?, loading: Boolean, disabled: Boolean, onClick: () -> Unit) {
     Surface(
-        onClick = onClick, enabled = !disabled, shape = RoundedCornerShape(12.dp), color = StreamTubeTheme.extra.chip,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        onClick = onClick, enabled = !disabled, shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Comments", style = MaterialTheme.typography.titleSmall)
+                Text("Comments", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 if (count != null) { Spacer(Modifier.width(6.dp)); Text(count, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Spacer(Modifier.height(8.dp))

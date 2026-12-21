@@ -81,6 +81,10 @@ class AccountRepository(private val store: SecureStore) {
     /** For comments: the browser session (what youtube.com itself uses), else the TV sign-in. */
     suspend fun commentAuth(): InnerTubeAuth? = webAuth() ?: tvAuth()
 
+    /** For the Shorts feed: the browser session (youtube.com's own), else the TV sign-in. */
+    suspend fun shortsReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
+        webAuth()?.let { InnerTube.Client.WEB to it } ?: tvAuth()?.let { InnerTube.Client.TV to it }
+
     private fun load(): Stored = runCatching { store.read()?.let { InnerTube.json.decodeFromString(Stored.serializer(), it) } }.getOrNull() ?: Stored()
 
     private fun save(s: Stored) {

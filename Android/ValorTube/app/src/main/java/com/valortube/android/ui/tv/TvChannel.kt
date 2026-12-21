@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,8 @@ import com.valortube.android.data.model.ChannelItem
 import com.valortube.android.data.model.ContentItem
 import com.valortube.android.data.model.PlaylistItem
 import com.valortube.android.data.model.VideoItem
+import com.valortube.android.ui.components.shimmer
+import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -87,14 +90,34 @@ fun TvChannelPage(
     }
     val d = details
     if (d == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (loadFailed) {
+        if (loadFailed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Couldn't load this channel.", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(20.dp))
                     TvPill("Retry") { retryKey++ }
-                } else {
-                    Text("Loading channel…", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxSize().padding(bottom = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Box(Modifier.fillMaxWidth().height(210.dp).shimmer(RoundedCornerShape(16.dp)))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(104.dp).shimmer(CircleShape))
+                    Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.width(280.dp).height(28.dp).shimmer(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.height(12.dp))
+                        Box(Modifier.width(200.dp).height(18.dp).shimmer(RoundedCornerShape(8.dp)))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    repeat(4) { TvCardSkeleton() }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    repeat(4) { TvCardSkeleton() }
                 }
             }
         }
@@ -116,6 +139,8 @@ fun TvChannelPage(
     val subscribeFocus = tvFocusKey("channel:subscribe")
     val videos = tabItems.filterIsInstance<VideoItem>()
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val gridColumns = ((maxWidth - 20.dp) / 264.dp).toInt().coerceIn(3, 6)
     LazyColumn(
         Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -187,8 +212,8 @@ fun TvChannelPage(
                 }
             }
         }
-        // Grid rows of three cards (or playlist tiles).
-        val rows = tabItems.chunked(3)
+        // Responsive grid: 3 columns on small TV panels up to 6 on 1080p/4K.
+        val rows = tabItems.chunked(gridColumns)
         rows.forEachIndexed { rowIndex, row ->
             item(key = "row:$tabIndex:$rowIndex") {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -212,6 +237,7 @@ fun TvChannelPage(
             }
         }
     }
+    }
     androidx.compose.runtime.LaunchedEffect(d) {
         runCatching { subscribeFocus.requestFocus() }
     }
@@ -226,7 +252,7 @@ private fun TvPlaylistTile(item: PlaylistItem, onClick: () -> Unit) {
             .clip(RoundedCornerShape(14.dp))
             .border(
                 width = if (focused) 3.dp else 0.dp,
-                color = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+                color = if (focused) StreamTubeTheme.extra.brand else Color.Transparent,
                 shape = RoundedCornerShape(14.dp),
             )
             .background(if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
