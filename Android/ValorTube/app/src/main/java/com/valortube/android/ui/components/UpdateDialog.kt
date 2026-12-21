@@ -37,7 +37,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -46,6 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.valortube.android.AppContainer
 import com.valortube.android.data.prefs.K
 import com.valortube.android.data.update.AppRelease
+import com.valortube.android.data.update.ReleaseNotes
 import com.valortube.android.data.update.UpdateState
 import com.valortube.android.ui.ActivityHooks
 import com.valortube.android.ui.FormFactor
@@ -125,6 +125,19 @@ fun AppUpdateDialog(
     val isCar = formFactor == FormFactor.CarBox
     val isDownloading = state is UpdateState.Downloading
     val primaryFocus = remember { FocusRequester() }
+    val releaseNotes = remember(release?.version, release?.notes) {
+        release?.let { ReleaseNotes.forVersion(it.notes, it.version) }.orEmpty()
+    }
+    var showReleaseNotes by remember { mutableStateOf(false) }
+
+    if (showReleaseNotes && release != null) {
+        ReleaseNotesDialog(
+            version = release.version,
+            notes = releaseNotes,
+            onDismiss = { showReleaseNotes = false },
+        )
+        return
+    }
 
     LaunchedEffect(state::class, isTv) {
         if (isTv) runCatching { primaryFocus.requestFocus() }
@@ -144,14 +157,14 @@ fun AppUpdateDialog(
                         "Valor Tube ${release.version} is available.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (release.notes.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            release.notes.take(400),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 8,
-                            overflow = TextOverflow.Ellipsis,
+                    if (releaseNotes.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        ReleaseNotesPreview(
+                            version = release.version,
+                            notes = releaseNotes,
+                            isTv = isTv,
+                            isCar = isCar,
+                            onViewNotes = { showReleaseNotes = true },
                         )
                     }
                 }
@@ -249,7 +262,7 @@ fun AppUpdateDialog(
 }
 
 @Composable
-private fun UpdateDialogButton(
+internal fun UpdateDialogButton(
     text: String,
     isTv: Boolean,
     isCar: Boolean,

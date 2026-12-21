@@ -137,6 +137,59 @@ class UpdateDialogTest {
     }
 
     @Test
+    fun detailedReleaseNotesOpenInCompactViewer() {
+        val release = sampleRelease.copy(
+            tag = "android-v1.0.9",
+            version = "1.0.9",
+            name = "Valor Tube 1.0.9",
+            notes = """
+                ## Valor Tube for Android 1.0.9
+
+                Download **ValorTube-Android-1.0.9.apk** below and open it to install (Android 8.0 or newer).
+
+                ### Changed
+                - **Ember & Brass redesign**
+                  - Warm charcoal and parchment surfaces across phone, TV, and CarBox.
+                - **Shorts everywhere**
+                  - Home now has a paged Shorts shelf with its own feed.
+
+                ## Valor Tube for Android 1.0.8
+
+                Old release notes that should not appear.
+            """.trimIndent(),
+            apkName = "ValorTube-Android-1.0.9.apk",
+            apkUrl = "https://github.com/thanhhungtn1/ValorTube/releases/download/android-v1.0.9/ValorTube-Android-1.0.9.apk",
+        )
+        host {
+            AppUpdateDialog(
+                state = UpdateState.Available(release),
+                deleteAfterInstall = true,
+                onToggleDeleteAfterInstall = {},
+                onUpdate = {},
+                onInstall = {},
+                onCancel = {},
+                onDismiss = {},
+            )
+        }
+
+        compose.onNode(hasText("Ember & Brass redesign", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("Home now has a paged Shorts shelf", substring = true)).assertDoesNotExist()
+        compose.onNode(hasText("Old release notes that should not appear.", substring = true)).assertDoesNotExist()
+
+        compose.onNode(hasText("View release notes")).performClick()
+        compose.onNode(hasText("What's new in 1.0.9")).assertIsDisplayed()
+        compose.onNode(hasText("Warm charcoal and parchment surfaces across phone, TV, and CarBox.", substring = true))
+            .assertIsDisplayed()
+        compose.onNode(hasText("Home now has a paged Shorts shelf with its own feed.", substring = true))
+            .assertIsDisplayed()
+        compose.onNode(hasText("Old release notes that should not appear.", substring = true)).assertDoesNotExist()
+        compose.onNode(hasText("Download ValorTube-Android-1.0.9.apk", substring = true)).assertDoesNotExist()
+
+        compose.onNode(hasText("Close")).performClick()
+        compose.onNode(hasText("New update available")).assertIsDisplayed()
+    }
+
+    @Test
     fun downloadingShowsProgressAndCancelWithoutUpdateLater() {
         var cancelled = 0
         host {

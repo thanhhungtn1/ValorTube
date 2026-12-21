@@ -6,6 +6,8 @@ import com.valortube.android.data.update.AppRelease
 import com.valortube.android.data.update.AppUpdater
 import com.valortube.android.data.update.GitHubUpdateSource
 import com.valortube.android.data.update.InstallResult
+import com.valortube.android.data.update.ReleaseNoteKind
+import com.valortube.android.data.update.ReleaseNotes
 import com.valortube.android.data.update.UpdateInstaller
 import com.valortube.android.data.update.UpdatePrefsStore
 import com.valortube.android.data.update.UpdateSource
@@ -74,6 +76,70 @@ class AppUpdaterTest {
         assertTrue(AppUpdater.isNewer("1.0.0-beta.1", "1.0.0-alpha.3"))
         assertFalse(AppUpdater.isNewer("1.0.0", "1.0.0"))
         assertFalse(AppUpdater.isNewer("1.0.0-alpha", "1.0.0"))
+    }
+
+    @Test
+    fun releaseNotesKeepOnlyMatchingVersionSection() {
+        val body = """
+            ## Valor Tube for Android 1.0.9
+
+            Download **ValorTube-Android-1.0.9.apk** below and open it to install (Android 8.0 or newer).
+
+            ### Added
+            - **New thing**
+              - Detail for 1.0.9.
+
+            ## Valor Tube for Android 1.0.8
+
+            ### Fixed
+            - Old thing.
+        """.trimIndent()
+
+        val notes = ReleaseNotes.forVersion(body, "1.0.9")
+        assertTrue(notes.contains("### Added"))
+        assertTrue(notes.contains("Detail for 1.0.9."))
+        assertFalse(notes.contains("Old thing."))
+        assertFalse(notes.contains("Valor Tube for Android 1.0.9"))
+
+        val boundary = """
+            ## Valor Tube for Android 1.0.90
+            - Wrong.
+            ## Valor Tube for Android 1.0.9
+            - Right.
+        """.trimIndent()
+        assertEquals("- Right.", ReleaseNotes.forVersion(boundary, "1.0.9"))
+        assertEquals("Fixes and improvements", ReleaseNotes.forVersion("Fixes and improvements", "1.0.9"))
+    }
+
+    @Test
+    fun releaseNotesPreviewAndBlocksCompactMarkdown() {
+        val body = """
+            ## Valor Tube for Android 1.0.9
+
+            Download **ValorTube-Android-1.0.9.apk** below and open it to install.
+
+            ### Added
+            - **Ember & Brass**
+              - Warm surfaces.
+            - Second item
+
+            Paragraph with `code` and *italic*.
+        """.trimIndent()
+
+        val notes = ReleaseNotes.forVersion(body, "1.0.9")
+        val blocks = ReleaseNotes.blocks(notes)
+        assertEquals(
+            listOf(
+                ReleaseNoteKind.Heading to "Added",
+                ReleaseNoteKind.Bullet to "**Ember & Brass**",
+                ReleaseNoteKind.Detail to "Warm surfaces.",
+                ReleaseNoteKind.Bullet to "Second item",
+                ReleaseNoteKind.Paragraph to "Paragraph with `code` and *italic*.",
+            ),
+            blocks.map { it.kind to it.text },
+        )
+        assertEquals("Ember & Brass — Warm surfaces.", ReleaseNotes.preview(body, "1.0.9"))
+        assertEquals("Paragraph with code and italic.", ReleaseNotes.plainText("Paragraph with `code` and *italic*."))
     }
 
     @Test
