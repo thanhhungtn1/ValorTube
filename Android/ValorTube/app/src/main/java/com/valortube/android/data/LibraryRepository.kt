@@ -27,11 +27,17 @@ class LibraryRepository(private val db: AppDatabase, private val settings: Setti
     suspend fun recordWatch(v: VideoItem) {
         if (!settings.current.saveWatchHistory) return
         val old = db.history().get(v.id)
+        val isShort = v.isShort || old?.isShort == true
+        val thumb = if (isShort && (v.thumbnail.endsWith("/hqdefault.jpg") || v.thumbnail.endsWith("/mqdefault.jpg"))) {
+            "https://i.ytimg.com/vi/${v.id}/oar2.jpg"
+        } else {
+            v.thumbnail
+        }
         db.history().upsert(
             HistoryEntry(
                 videoId = v.id, title = v.title, channelName = v.channelName, channelUrl = v.channelUrl,
-                thumbnail = v.thumbnail, durationSec = v.durationSec, watchedAt = System.currentTimeMillis(),
-                positionMs = old?.positionMs ?: 0, watchCount = (old?.watchCount ?: 0) + 1, isShort = v.isShort,
+                thumbnail = thumb, durationSec = v.durationSec, watchedAt = System.currentTimeMillis(),
+                positionMs = old?.positionMs ?: 0, watchCount = (old?.watchCount ?: 0) + 1, isShort = isShort,
             )
         )
     }
@@ -57,7 +63,11 @@ class LibraryRepository(private val db: AppDatabase, private val settings: Setti
         var added = 0
         for (v in videos) {
             val old = db.history().get(v.id)
-            if (old != null) { anchor = minOf(anchor, old.watchedAt); continue }
+            if (old != null) {
+                if (v.isShort && !old.isShort) db.history().upsert(old.copy(isShort = true))
+                anchor = minOf(anchor, old.watchedAt)
+                continue
+            }
             anchor -= 1000
             db.history().upsert(
                 HistoryEntry(

@@ -5,6 +5,8 @@ import com.valortube.android.data.LibraryRepository
 import com.valortube.android.data.PersonalFeed
 import com.valortube.android.data.account.AccountRepository
 import com.valortube.android.data.account.MemorySecureStore
+import com.valortube.android.data.innertube.InnerTube
+import com.valortube.android.data.innertube.InnerTubeAuth
 import com.valortube.android.data.db.AppDatabase
 import com.valortube.android.data.db.SearchQuery
 import com.valortube.android.data.model.VideoItem
@@ -87,5 +89,27 @@ class AccountSyncTest {
         assertTrue(feed.hasMore)
         val next = feed.next().map { (it as VideoItem).id }
         assertTrue(next.isNotEmpty() && next.none { it in first })
+    }
+
+    @Test fun detectsLoggedOutResponseAndTracksMatchingExpiredWebSession() = runBlocking {
+        val loggedOutJson = InnerTube.parse("""{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}""")
+        val signedInJson = InnerTube.parse("""{"responseContext":{"mainAppWebResponseContext":{"loggedOut":false}}}""")
+        assertTrue(InnerTube.isLoggedOut(loggedOutJson))
+        assertFalse(InnerTube.isLoggedOut(signedInJson))
+
+        val store = MemorySecureStore()
+        store.write("""{"web":{"cookies":{"SAPISID":"s1","SID":"d1"},"pageId":null,"account":{"name":"Tester"}}}""")
+        val repo = AccountRepository(store)
+        assertFalse(repo.webExpired.value)
+
+        // Mismatched cookies from a failed sign-in attempt must not mark the active session expired.
+        repo.markWebExpired(InnerTubeAuth.Cookies(mapOf("SAPISID" to "other"), null))
+        assertFalse(repo.webExpired.value)
+
+        // Matching cookies mark it expired, and disconnecting clears the flag.
+        repo.markWebExpired(InnerTubeAuth.Cookies(mapOf("SAPISID" to "s1", "SID" to "d1"), null))
+        assertTrue(repo.webExpired.value)
+        repo.disconnectWeb()
+        assertFalse(repo.webExpired.value)
     }
 }

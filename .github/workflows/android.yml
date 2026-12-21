@@ -3,6 +3,11 @@ name: Android
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      live_screens:
+        description: "Run screenshot tests against live YouTube"
+        type: boolean
+        default: false
   # Checks run on pull requests and releases (android-release.yml calls this
   # workflow on android-v* tags). Commits pushed straight to main don't trigger
   # the full Android build.
@@ -55,9 +60,11 @@ jobs:
 
       - name: Run Android unit tests
         working-directory: Android/ValorTube
+        env:
+          LIVE_SCREENS: ${{ inputs.live_screens || 'false' }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --tests "com.valortube.android.TvSearchUiTest" --no-daemon
+          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --tests "com.valortube.android.TvSearchUiTest" -PliveScreens="$LIVE_SCREENS" --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'

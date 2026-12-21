@@ -146,6 +146,7 @@ private sealed interface CarDest {
     data class Channel(val url: String, val name: String? = null) : CarDest
     data class Playlist(val url: String) : CarDest
     data class LocalPlaylist(val id: Long) : CarDest
+    data object WatchLater : CarDest
     data object History : CarDest
     data object Downloads : CarDest
     data object Channels : CarDest
@@ -163,6 +164,7 @@ private fun CarDest.stateKey(): String = when (this) {
     is CarDest.Channel -> "channel:$url"
     is CarDest.Playlist -> "playlist:$url"
     is CarDest.LocalPlaylist -> "local:$id"
+    CarDest.WatchLater -> "watchlater"
     CarDest.History -> "history"
     CarDest.Downloads -> "downloads"
     CarDest.Channels -> "channels"
@@ -262,6 +264,7 @@ fun CarBoxApp(
             override fun openChannel(url: String, name: String?) { dismissKeyboard(); collapsePlayer(); nav(CarDest.Channel(url, name)) }
             override fun openPlaylist(url: String) { dismissKeyboard(); collapsePlayer(); nav(CarDest.Playlist(url)) }
             override fun openLocalPlaylist(id: Long) { dismissKeyboard(); collapsePlayer(); nav(CarDest.LocalPlaylist(id)) }
+            override fun openWatchLater() { dismissKeyboard(); collapsePlayer(); nav(CarDest.WatchLater) }
             override fun openSearch(query: String?) {
                 collapsePlayer()
                 if (!query.isNullOrBlank()) {
@@ -304,7 +307,7 @@ fun CarBoxApp(
                     when (val r = container.youtube.resolveLink(url)) {
                         is ResolvedLink.Video -> playVideo(VideoItem(r.id, ""), startMs = r.startSec * 1000)
                         is ResolvedLink.Channel -> openChannel(r.url)
-                        is ResolvedLink.Playlist -> openPlaylist(r.url)
+                        is ResolvedLink.Playlist -> if (com.valortube.android.ui.screens.library.isWatchLaterPlaylistUrl(r.url)) openWatchLater() else openPlaylist(r.url)
                         null -> openUrl(url)
                     }
                 }
@@ -496,6 +499,7 @@ fun CarBoxApp(
                             is CarDest.Channel -> ChannelScreen(d.url, d.name)
                             is CarDest.Playlist -> PlaylistScreen(d.url)
                             is CarDest.LocalPlaylist -> LocalPlaylistScreen(d.id)
+                            CarDest.WatchLater -> com.valortube.android.ui.screens.library.WatchLaterScreen()
                             CarDest.History -> HistoryScreen()
                             CarDest.Downloads -> DownloadsScreen()
                             CarDest.Channels -> ChannelsScreen()

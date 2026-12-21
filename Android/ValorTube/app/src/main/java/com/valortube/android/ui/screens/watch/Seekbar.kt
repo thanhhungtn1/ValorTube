@@ -66,6 +66,8 @@ fun Seekbar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     scrubMs: Long? = null,
+    repeatA: Long? = null,
+    repeatB: Long? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val dur = durationMs.coerceAtLeast(1)
@@ -116,6 +118,11 @@ fun Seekbar(
         bar(0f, 1f, Color.White.copy(alpha = 0.28f))
         bar(0f, (bufferedMs.toFloat() / dur).coerceIn(0f, 1f), Color.White.copy(alpha = 0.5f))
         bar(0f, shown.coerceIn(0f, 1f), accent)
+        if (repeatA != null && repeatB != null && repeatB > repeatA) {
+            val aFrac = (repeatA.toFloat() / dur).coerceIn(0f, 1f)
+            val bFrac = (repeatB.toFloat() / dur).coerceIn(0f, 1f)
+            drawRect(Color(0xFF4FC3F7).copy(alpha = 0.45f), Offset(aFrac * w, y), Size(((bFrac - aFrac) * w).coerceAtLeast(2f), h))
+        }
         for (seg in segments) {
             val c = Color(seg.category.color)
             if (seg.isHighlight) {
@@ -126,6 +133,16 @@ fun Seekbar(
                 val x1 = seg.endMs.toFloat() / dur * w
                 drawRect(c.copy(alpha = 0.9f), Offset(x0, y), Size((x1 - x0).coerceAtLeast(2f), h))
             }
+        }
+        val markerW = 2.dp.toPx()
+        val markerExtend = 3.dp.toPx()
+        repeatA?.let { a ->
+            val x = (a.toFloat() / dur).coerceIn(0f, 1f) * w
+            drawRect(Color.White, Offset(x - markerW / 2, y - markerExtend), Size(markerW, h + markerExtend * 2))
+        }
+        repeatB?.let { b ->
+            val x = (b.toFloat() / dur).coerceIn(0f, 1f) * w
+            drawRect(Color.White, Offset(x - markerW / 2, y - markerExtend), Size(markerW, h + markerExtend * 2))
         }
         if (thumbRadius > 0.dp) drawCircle(accent, thumbRadius.toPx(), Offset(shown.coerceIn(0f, 1f) * w, size.height / 2))
     }

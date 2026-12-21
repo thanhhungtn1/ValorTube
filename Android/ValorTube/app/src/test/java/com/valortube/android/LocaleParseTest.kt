@@ -1,7 +1,11 @@
 package com.valortube.android
 
+import com.valortube.android.data.innertube.InnerTube
+import com.valortube.android.data.innertube.Items
 import com.valortube.android.data.innertube.J
+import com.valortube.android.data.model.VideoItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -123,5 +127,165 @@ class LocaleParseTest {
         assertEquals(now - 3 * 86_400_000L, J.parseRelativeTime("vor 3 Tagen", now))
         assertEquals(now - 3 * 86_400_000L, J.parseRelativeTime("3 dagen geleden", now))
         assertEquals(now - 3 * 86_400_000L, J.parseRelativeTime("il y a 3 j", now))
+    }
+
+    @Test fun channelLockupsInOtherLanguagesKeepChannelEmptyAndParseViewsAndDates() {
+        val lockupJson = InnerTube.parse(
+            """
+            {
+              "lockupViewModel": {
+                "contentId": "abc12345678",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata": {
+                  "lockupMetadataViewModel": {
+                    "title": { "content": "Video title" },
+                    "metadata": {
+                      "contentMetadataViewModel": {
+                        "metadataRows": [
+                          { "metadataParts": [
+                            { "text": { "content": "61 Mn görüntüleme" } },
+                            { "text": { "content": "2 gün önce" } }
+                          ] }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val items = Items.collect(lockupJson).items
+        assertEquals(1, items.size)
+        val video = items[0] as VideoItem
+        assertEquals("", video.channelName)
+        assertEquals(61_000_000L, video.viewCount)
+        assertEquals("2 gün önce", video.uploadedText)
+        assertNotNull(video.uploadedAt)
+    }
+
+    @Test fun tvTileUsesAccessibilityLabelsForShortNonEnglishForms() {
+        val tileJson = InnerTube.parse(
+            """
+            {
+              "tileRenderer": {
+                "contentId": "xyz12345678",
+                "contentType": "TILE_CONTENT_TYPE_VIDEO",
+                "metadata": {
+                  "tileMetadataRenderer": {
+                    "title": { "simpleText": "TV Video" },
+                    "lines": [
+                      { "lineRenderer": { "items": [
+                        { "lineItemRenderer": { "text": { "simpleText": "Kanal Adı" } } },
+                        { "lineItemRenderer": { "text": { "simpleText": "830", "accessibility": { "accessibilityData": { "label": "830 görüntüleme" } } } } },
+                        { "lineItemRenderer": { "text": { "simpleText": "1 sa. önce", "accessibility": { "accessibilityData": { "label": "1 saat önce" } } } } }
+                      ] } }
+                    ]
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val items = Items.collect(tileJson).items
+        assertEquals(1, items.size)
+        val video = items[0] as VideoItem
+        assertEquals("Kanal Adı", video.channelName)
+        assertEquals(830L, video.viewCount)
+        assertEquals("1 saat önce", video.uploadedText)
+        assertNotNull(video.uploadedAt)
+    }
+
+    @Test fun extractsNotInterestedFeedbackTokenFromMenuAndLockup() {
+        val videoRendererJson = InnerTube.parse(
+            """
+            {
+              "videoRenderer": {
+                "videoId": "vid12345678",
+                "title": { "simpleText": "Home recommendation" },
+                "menu": {
+                  "menuRenderer": {
+                    "items": [
+                      {
+                        "menuServiceItemRenderer": {
+                          "icon": { "iconType": "WATCH_LATER" },
+                          "serviceEndpoint": { "feedbackEndpoint": { "feedbackToken": "WRONG_TOKEN" } }
+                        }
+                      },
+                      {
+                        "menuServiceItemRenderer": {
+                          "icon": { "iconType": "NOT_INTERESTED" },
+                          "serviceEndpoint": { "feedbackEndpoint": { "feedbackToken": "TOKEN_HOME_1" } }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val homeVideo = Items.collect(videoRendererJson).items.single() as VideoItem
+        assertEquals("TOKEN_HOME_1", homeVideo.feedbackToken)
+
+        val lockupJson = InnerTube.parse(
+            """
+            {
+              "lockupViewModel": {
+                "contentId": "lock9876543",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata": {
+                  "lockupMetadataViewModel": {
+                    "title": { "content": "Lockup rec" },
+                    "metadata": {
+                      "contentMetadataViewModel": {
+                        "metadataRows": [
+                          { "metadataParts": [
+                            { "text": { "content": "Creator" } },
+                            { "text": { "content": "1.2K views" } }
+                          ] }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "overflowMenuOnTap": {
+                  "innertubeCommand": {
+                    "showSheetCommand": {
+                      "panelLoadingStrategy": {
+                        "inlineContent": {
+                          "sheetViewModel": {
+                            "content": {
+                              "listViewModel": {
+                                "listItems": [
+                                  {
+                                    "listItemViewModel": {
+                                      "leadingImage": { "sources": [{ "clientResource": { "imageName": "DO_NOT_DISTURB" } }] },
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "feedbackEndpoint": { "feedbackToken": "TOKEN_LOCKUP_2" }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val lockupVideo = Items.collect(lockupJson).items.single() as VideoItem
+        assertEquals("TOKEN_LOCKUP_2", lockupVideo.feedbackToken)
     }
 }

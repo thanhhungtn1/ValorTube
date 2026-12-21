@@ -50,7 +50,7 @@ import kotlin.math.min
 data class QualityOption(val height: Int, val fps: Int, val label: String)
 
 @Immutable
-data class TrackOption(val id: String, val label: String, val language: String?)
+data class TrackOption(val id: String, val label: String, val language: String?, val isTranslated: Boolean = false)
 
 @Immutable
 data class PlayerState(
@@ -63,6 +63,8 @@ data class PlayerState(
     val ended: Boolean = false,
     val speed: Float = 1f,
     val loop: Boolean = false,
+    val repeatA: Long? = null,
+    val repeatB: Long? = null,
     val audioOnly: Boolean = false,
     val queue: List<VideoItem> = emptyList(),
     val queueIndex: Int = 0,
@@ -74,6 +76,7 @@ data class PlayerState(
     val selectedAudio: String? = null,
     val captions: List<TrackOption> = emptyList(),
     val selectedCaption: String? = null,
+    val captionTranslate: String = "",
     val segments: List<Segment> = emptyList(),
     val skipPrompt: Segment? = null,
     val aspectRatio: Float = 16f / 9f,
@@ -90,7 +93,30 @@ data class PlayerState(
 }
 
 @Immutable
-data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val bufferedMs: Long = 0)
+data class Progress(
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val bufferedMs: Long = 0,
+    val behindLive: Boolean = false,
+)
+
+private const val LIVE_EDGE_THRESHOLD_MS = 20_000L
+
+internal fun shouldResetSponsorSkips(reason: Int, repeatMode: Int): Boolean =
+    reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && repeatMode == Player.REPEAT_MODE_ONE
+
+internal fun nextAbRepeatSeekMs(positionMs: Long, repeatA: Long?, repeatB: Long?): Long? =
+    if (repeatA != null && repeatB != null && repeatB > repeatA && positionMs >= repeatB) repeatA else null
+
+internal fun isBehindLiveEdge(isLive: Boolean, liveOffsetMs: Long, positionMs: Long, durationMs: Long): Boolean {
+    if (!isLive) return false
+    val offset = when {
+        liveOffsetMs != C.TIME_UNSET && liveOffsetMs >= 0L -> liveOffsetMs
+        durationMs > 0L -> (durationMs - positionMs).coerceAtLeast(0L)
+        else -> 0L
+    }
+    return offset > LIVE_EDGE_THRESHOLD_MS
+}
 
 sealed interface PlayerEvent {
     data class Skipped(val segment: Segment, val fromMs: Long) : PlayerEvent
@@ -153,6 +179,8 @@ class PlayerManager(
     private var lastSavedAt = 0L
     /** Language code of the video's original audio track, when known. */
     private var originalAudioLanguage: String? = null
+    private var lastCore: uniffi.rusttube_android_ffi.FfiStreamInfo? = null
+    private var pendingSelectTranslatedCaption = false
 
     init {
         player.addListener(object : Player.Listener {
@@ -166,6 +194,7 @@ class PlayerManager(
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (shouldResetSponsorSkips(reason, player.repeatMode)) resetSponsorSkips()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) reporter?.seeked(seconds(newPosition.positionMs))
             }
 
@@ -299,6 +328,8 @@ class PlayerManager(
         recordedHistory = false
         pendingQualityApply = false
         originalAudioLanguage = null
+        lastCore = null
+        pendingSelectTranslatedCaption = false
         retriedAfterError = true
         val stub = VideoDetails(
             id = video.id, title = video.title, description = "", descriptionIsHtml = false,
@@ -354,13 +385,17 @@ class PlayerManager(
         recordedHistory = false
         pendingQualityApply = true
         originalAudioLanguage = null
+        lastCore = null
         val s = settings.current
+        pendingSelectTranslatedCaption = s.captionTranslate.isNotBlank()
         _state.update {
             it.copy(
                 current = video, details = null, loading = true, error = null, ended = false, offline = false,
                 segments = emptyList(), skipPrompt = null, qualities = emptyList(), captions = emptyList(),
                 audioTracks = emptyList(), aspectRatio = 16f / 9f, playingQuality = 0,
                 audioOnly = s.audioOnly, loop = it.loop || (s.loop && it.current == null),
+                repeatA = null, repeatB = null,
+                captionTranslate = s.captionTranslate,
                 selectedQuality = defaultQuality(),
             )
         }
@@ -376,8 +411,8 @@ class PlayerManager(
                 val details = detailsDeferred.await()
                 val sbJob = if (s.sbEnabled && !details.isLive) scope.launch { loadSegments(details.id) } else null
                 _state.update { it.copy(details = details, current = mergeItem(video, details)) }
-                val start = startMs?.takeIf { it > 0 }
-                    ?: if (s.resumePlayback && !details.isLive) library.resumePosition(details.id).takeIf {
+                val start = if (details.isLive) 0L else startMs?.takeIf { it > 0 }
+                    ?: if (s.resumePlayback) library.resumePosition(details.id).takeIf {
                         it > 5_000 && (details.durationSec == 0L || it < details.durationSec * 1000 - 15_000)
                     } ?: 0L else 0L
                 // Rust core first (stream resolution incl. the visionOS
@@ -423,12 +458,14 @@ class PlayerManager(
     )
 
     private fun prepare(details: VideoDetails, startMs: Long, core: uniffi.rusttube_android_ffi.FfiStreamInfo? = null) {
+        lastCore = core
         originalAudioLanguage = resolveOriginalAudioLanguage(details, core)
-        applyAudioLanguagePreference()
+        applyTrackPreferences()
         prepareQualityParameters(_state.value.selectedQuality)
-        val source = core?.let { runCatching { MediaSources.buildFromCore(details, it, _state.value.audioOnly) }.getOrNull() }
-            ?: MediaSources.build(details, _state.value.audioOnly)
-        player.setMediaSource(source, startMs)
+        val tlang = _state.value.captionTranslate.ifBlank { settings.current.captionTranslate }
+        val source = core?.let { runCatching { MediaSources.buildFromCore(details, it, _state.value.audioOnly, tlang) }.getOrNull() }
+            ?: MediaSources.build(details, _state.value.audioOnly, tlang)
+        if (details.isLive || startMs <= 0L) player.setMediaSource(source) else player.setMediaSource(source, startMs)
         player.repeatMode = if (_state.value.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.prepare()
         player.playWhenReady = true
@@ -512,11 +549,30 @@ class PlayerManager(
     // ------------------------------------------------------------- transport
 
     fun togglePlay() {
-        if (player.playbackState == Player.STATE_ENDED) { cancelAutoplay(); player.seekTo(0); player.play(); return }
+        if (player.playbackState == Player.STATE_ENDED) {
+            cancelAutoplay()
+            resetSponsorSkips()
+            player.seekTo(0)
+            player.play()
+            return
+        }
         if (player.isPlaying) player.pause() else {
             if (player.playbackState == Player.STATE_IDLE && _state.value.details != null) player.prepare()
             player.play()
         }
+    }
+
+    fun seekToLiveEdge() {
+        cancelAutoplay()
+        if (player.isCurrentMediaItemLive || player.isCurrentMediaItemDynamic) {
+            player.seekToDefaultPosition()
+        } else {
+            val dur = player.duration
+            if (dur != C.TIME_UNSET && dur > 0) player.seekTo(dur)
+        }
+        if (!player.isPlaying) player.play()
+        updateProgress()
+        _state.update { it.copy(skipPrompt = null) }
     }
 
     fun seekTo(ms: Long) {
@@ -551,7 +607,11 @@ class PlayerManager(
     }
 
     fun previous() {
-        if (player.currentPosition > 3_000 || _state.value.queueIndex == 0) { seekTo(0); return }
+        if (player.currentPosition > 3_000 || _state.value.queueIndex == 0) {
+            resetSponsorSkips()
+            seekTo(0)
+            return
+        }
         playQueueIndex(_state.value.queueIndex - 1)
     }
 
@@ -601,6 +661,31 @@ class PlayerManager(
         _state.update { it.copy(loop = loop) }
     }
 
+    fun setRepeatA(ms: Long = player.currentPosition) {
+        val st = _state.value
+        if (st.current?.isLive == true || st.details?.isLive == true) return
+        val a = ms.coerceAtLeast(0L)
+        _state.update { cur ->
+            val b = cur.repeatB?.takeIf { it > a }
+            cur.copy(repeatA = a, repeatB = b)
+        }
+    }
+
+    fun setRepeatB(ms: Long = player.currentPosition) {
+        val st = _state.value
+        if (st.current?.isLive == true || st.details?.isLive == true) return
+        val b = ms.coerceAtLeast(0L)
+        val a = st.repeatA ?: 0L
+        if (b == a) return
+        val (newA, newB) = if (b < a) b to a else a to b
+        _state.update { it.copy(repeatA = newA, repeatB = newB) }
+        if (player.currentPosition >= newB) player.seekTo(newA)
+    }
+
+    fun clearAbRepeat() {
+        _state.update { it.copy(repeatA = null, repeatB = null) }
+    }
+
     fun setAudioOnly(audioOnly: Boolean) {
         val d = _state.value.details ?: run { _state.update { it.copy(audioOnly = audioOnly) }; return }
         if (d.isLive) return
@@ -608,7 +693,7 @@ class PlayerManager(
         val playing = player.playWhenReady
         _state.update { it.copy(audioOnly = audioOnly) }
         pendingQualityApply = true
-        prepare(d, pos)
+        prepare(d, pos, lastCore)
         player.playWhenReady = playing
     }
 
@@ -622,6 +707,8 @@ class PlayerManager(
         savePosition()
         finishReport()
         loadJob?.cancel()
+        lastCore = null
+        pendingSelectTranslatedCaption = false
         player.stop()
         player.clearMediaItems()
         _state.value = PlayerState()
@@ -692,7 +779,7 @@ class PlayerManager(
             .setPreferredTextLanguage(captionLang)
             .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE)
             .setSelectUndeterminedTextLanguage(false)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captionsByDefault && _state.value.selectedCaption == null)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !s.captionsByDefault && _state.value.selectedCaption == null && _state.value.captionTranslate.isBlank())
             .setAllowVideoMixedMimeTypeAdaptiveness(s.preferredCodec == "auto" && !hardwareProfile.isLegacyOrLowRam)
             .setExceedRendererCapabilitiesIfNecessary(false)
         if (audioLang != null) params.setPreferredAudioLanguages(audioLang) else params.setPreferredAudioLanguages()
@@ -742,7 +829,8 @@ class PlayerManager(
                     }
                     C.TRACK_TYPE_TEXT -> {
                         val id = g.mediaTrackGroup.id
-                        text += TrackOption(id, f.label ?: f.language ?: "Captions", f.language)
+                        val isTranslated = f.id == AUTO_TRANSLATE_TRACK_ID
+                        text += TrackOption(id, f.label ?: f.language ?: "Captions", f.language, isTranslated)
                         if (g.isTrackSelected(i)) selectedText = id
                     }
                 }
@@ -756,6 +844,13 @@ class PlayerManager(
                 captions = text,
                 selectedCaption = selectedText,
             )
+        }
+        if (pendingSelectTranslatedCaption) {
+            val translated = text.firstOrNull { it.isTranslated }
+            if (translated != null) {
+                pendingSelectTranslatedCaption = false
+                selectCaption(translated.id, clearTranslate = false)
+            }
         }
         if (pendingQualityApply && qualities.isNotEmpty()) {
             pendingQualityApply = false
@@ -809,7 +904,13 @@ class PlayerManager(
     }
 
     /** [id] null turns captions off. */
-    fun selectCaption(id: String?) {
+    fun selectCaption(id: String?, clearTranslate: Boolean = true) {
+        val picked = if (id != null) _state.value.captions.firstOrNull { it.id == id } else null
+        if (clearTranslate && (id == null || picked?.isTranslated != true)) {
+            pendingSelectTranslatedCaption = false
+            _state.update { it.copy(captionTranslate = "") }
+            scope.launch { settings.set(K.captionTranslate, "") }
+        }
         val p = trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (id == null) {
             p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -822,7 +923,38 @@ class PlayerManager(
         trackSelector.setParameters(p)
     }
 
+    /** Auto-translates captions into [lang] (ISO code, or blank to turn off). */
+    fun selectCaptionTranslate(lang: String) {
+        val clean = lang.trim()
+        _state.update { it.copy(captionTranslate = clean) }
+        scope.launch { settings.set(K.captionTranslate, clean) }
+        if (clean.isBlank()) {
+            pendingSelectTranslatedCaption = false
+            val curId = _state.value.selectedCaption
+            if (_state.value.captions.firstOrNull { it.id == curId }?.isTranslated == true) {
+                selectCaption(null, clearTranslate = false)
+            }
+            return
+        }
+        if (_state.value.offline) return
+        val d = _state.value.details ?: return
+        if (d.captions.isEmpty()) return
+        pendingSelectTranslatedCaption = true
+        trackSelector.setParameters(
+            trackSelector.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        )
+        val pos = player.currentPosition
+        val playing = player.playWhenReady
+        prepare(d, pos, lastCore)
+        player.playWhenReady = playing
+    }
+
     // ------------------------------------------------------- SponsorBlock
+
+    private fun resetSponsorSkips() {
+        skippedThisView.clear()
+        if (_state.value.skipPrompt != null) _state.update { it.copy(skipPrompt = null) }
+    }
 
     fun skipPrompted() {
         val seg = _state.value.skipPrompt ?: return
@@ -883,7 +1015,13 @@ class PlayerManager(
                 updateProgress()
                 val st = _state.value
                 if (player.isPlaying) {
-                    checkSegments(player.currentPosition)
+                    val pos = player.currentPosition
+                    val abTarget = nextAbRepeatSeekMs(pos, st.repeatA, st.repeatB)
+                    if (abTarget != null) {
+                        player.seekTo(abTarget)
+                    } else {
+                        checkSegments(pos)
+                    }
                     reporter?.progress(seconds(player.currentPosition), playing = true)
                     if (System.currentTimeMillis() - lastSavedAt > 5_000) savePosition()
                 }
@@ -899,8 +1037,11 @@ class PlayerManager(
     }
 
     fun updateProgress() {
+        val pos = player.currentPosition.coerceAtLeast(0)
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((_state.value.details?.durationSec ?: 0) * 1000)
-        _progress.value = Progress(player.currentPosition.coerceAtLeast(0), dur, player.bufferedPosition)
+        val live = _state.value.current?.isLive == true || _state.value.details?.isLive == true || player.isCurrentMediaItemLive
+        val behindLive = isBehindLiveEdge(live, player.currentLiveOffset, pos, dur)
+        _progress.value = Progress(pos, dur, player.bufferedPosition, behindLive)
     }
 
     private fun seconds(ms: Long) = ms.coerceAtLeast(0) / 1000.0

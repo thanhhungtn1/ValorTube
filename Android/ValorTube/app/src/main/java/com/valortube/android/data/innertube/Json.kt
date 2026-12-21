@@ -112,6 +112,28 @@ internal object J {
 
     fun fixUrl(u: String): String = if (u.startsWith("//")) "https:$u" else u
 
+    /** Extracts a feedbackToken for a menu item matching any icon in [icons] (e.g. NOT_INTERESTED). */
+    fun feedbackToken(v: JsonElement?, icons: Set<String>): String? {
+        val roots = listOfNotNull(v["menu"], v["overflowMenuOnTap"], v)
+        for (root in roots) {
+            for (item in findAll(root, "menuServiceItemRenderer")) {
+                if (s(item, "/icon/iconType") in icons) {
+                    return s(item, "/serviceEndpoint/feedbackEndpoint/feedbackToken")
+                        ?: str(find(item, "feedbackEndpoint")["feedbackToken"])
+                }
+            }
+            for (item in findAll(root, "listItemViewModel")) {
+                val icon = s(item, "/leadingImage/sources/0/clientResource/imageName")
+                    ?: findAll(item["leadingImage"], "imageName").firstNotNullOfOrNull { str(it) }
+                if (icon in icons) {
+                    return s(item, "/rendererContext/commandContext/onTap/innertubeCommand/feedbackEndpoint/feedbackToken")
+                        ?: str(find(item, "feedbackEndpoint")["feedbackToken"])
+                }
+            }
+        }
+        return null
+    }
+
     /** "1:02:03" -> 3723. */
     fun parseDuration(s: String?): Long? {
         val t = s?.trim().orEmpty()
@@ -235,11 +257,21 @@ internal object J {
         return null
     }
 
-    private val COUNT_HINTS = listOf(
-        "view", "vue", "aufruf", "visualiz", "vista", "weergave", "watching", "spectat",
-        "zuschau", "subscri", "abonn", "visning", "просмотр", "перегляд", "vizion",
-        "zhlédnutí", "zhliadnutí", "katselu", "megtekint", "wyświetl",
+    /** View and viewer counts in the languages YouTube answers in ("61 Mn görüntüleme", "3 M de vues"). */
+    fun isCountText(s: String?): Boolean {
+        val low = arabicDigits(s?.trim()?.lowercase() ?: return false)
+        if (low.firstOrNull() !in '0'..'9') return false
+        return VIEW_COUNT_HINTS.any { it in low }
+    }
+
+    private val VIEW_COUNT_HINTS = listOf(
+        "view", "vue", "aufruf", "visualiz", "vista", "weergave", "watching", "waiting", "spectat",
+        "zuschau", "visning", "просмотр", "перегляд", "vizion", "zhlédnutí", "zhliadnutí",
+        "katselu", "megtekint", "wyświetl", "görüntüleme", "izleyici", "izlen", "bekleniyor",
+        "lượt xem", "đang xem",
     )
+
+    private val COUNT_HINTS = VIEW_COUNT_HINTS + listOf("subscri", "abonn")
 
     private val TIME_UNITS: List<Pair<List<String>, Long>> = listOf(
         listOf("minggu") to 7 * 86400L,

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -61,8 +64,10 @@ import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.components.BackTopBar
+import com.valortube.android.ui.components.ShortCard
 import com.valortube.android.ui.components.StateMessage
 import com.valortube.android.ui.components.VideoRow
+import com.valortube.android.ui.icons.AppIcons
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -83,6 +88,21 @@ internal fun dayLabel(epochMs: Long, today: LocalDate = LocalDate.now()): String
         else -> day.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
     }
 }
+
+internal data class HistoryDayGroup(
+    val label: String,
+    val shorts: List<HistoryEntry>,
+    val videos: List<HistoryEntry>,
+)
+
+internal fun groupHistoryByDay(
+    entries: List<HistoryEntry>,
+    labelOf: (Long) -> String = ::dayLabel,
+): List<HistoryDayGroup> =
+    entries.groupBy { labelOf(it.watchedAt) }.map { (label, dayEntries) ->
+        val (shorts, videos) = dayEntries.partition { it.isShort }
+        HistoryDayGroup(label = label, shorts = shorts, videos = videos)
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,13 +179,41 @@ fun HistoryScreen() {
                 )
             }
             else -> {
-                val groups = remember(filtered) { filtered.groupBy { dayLabel(it.watchedAt) } }
+                val groups = remember(filtered) { groupHistoryByDay(filtered) }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    groups.forEach { (label, entries) ->
-                        item(key = "h-$label") {
-                            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp))
+                    groups.forEach { group ->
+                        item(key = "h-${group.label}") {
+                            Text(group.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp))
                         }
-                        items(entries, key = { it.videoId }) { e ->
+                        if (group.shorts.isNotEmpty()) {
+                            item(key = "s-${group.label}") {
+                                val dayShortVideos = remember(group.shorts) { group.shorts.map { it.toVideo() } }
+                                Column(Modifier.padding(bottom = 8.dp)) {
+                                    Row(
+                                        Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(AppIcons.Shorts, null, Modifier.size(16.dp), tint = StreamTubeTheme.extra.brand)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Shorts", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        items(group.shorts, key = { "short:${group.label}:${it.videoId}" }) { e ->
+                                            ShortCard(
+                                                video = e.toVideo(),
+                                                list = dayShortVideos,
+                                                modifier = Modifier.width(124.dp),
+                                                fromHistory = true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        items(group.videos, key = { it.videoId }) { e ->
                             HistoryItem(e, progress[e.videoId] ?: 0f, Modifier.animateItem()) {
                                 scope.launch { c.library.removeFromHistory(e.videoId) }
                                 actions.toast("Removed from watch history", "Undo") {

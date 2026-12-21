@@ -14,6 +14,19 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Resolve Robolectric's SDK 36 android-all jar through Gradle so unit tests do
+// not download from Maven Central on first run (#526).
+val robolectricAndroidAll = configurations.create("robolectricAndroidAll") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val robolectricDependencyDir = layout.buildDirectory.dir("robolectric-deps")
+val prepareRobolectricDependencies = tasks.register<Copy>("prepareRobolectricDependencies") {
+    from(robolectricAndroidAll)
+    into(robolectricDependencyDir)
+}
+val liveScreens = providers.gradleProperty("liveScreens").getOrElse("false")
+
 val appVersion = "1.0.9"
 val appVersionCode = appVersion.substringBefore('-').split('.')
     .let { p ->
@@ -107,6 +120,9 @@ android {
             all {
                 it.maxHeapSize = "4g"
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty("robolectric.dependency.dir", robolectricDependencyDir.get().asFile.absolutePath)
+                it.systemProperty("valortube.liveScreens", liveScreens)
+                it.dependsOn(prepareRobolectricDependencies)
             }
         }
     }
@@ -170,6 +186,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.robolectric)
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:16-robolectric-13921718-i7")
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.roborazzi.junit)

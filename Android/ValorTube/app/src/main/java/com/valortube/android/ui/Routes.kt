@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class ChannelRoute(val url: String, val name: String? = null)
 @Serializable data class PlaylistRoute(val url: String)
 @Serializable data class LocalPlaylistRoute(val id: Long)
+@Serializable object WatchLaterRoute
 @Serializable object HistoryRoute
 @Serializable object DownloadsRoute
 @Serializable object ChannelsRoute

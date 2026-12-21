@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.PrivacyTip
@@ -98,6 +99,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import com.valortube.android.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -148,6 +151,24 @@ val SETTINGS_CATEGORIES = listOf(
     SettingsCategory("backup", "Import & export", "Subscriptions from YouTube, NewPipe, FreeTube; full backups", Icons.Outlined.FileUpload),
     SettingsCategory("network", "Network", "IPv4 only and proxy", Icons.Outlined.Lan),
     SettingsCategory("about", "About", "Version, libraries and reset", Icons.Outlined.Info),
+)
+
+@Composable
+private fun localizedSettingsCategories(): List<SettingsCategory> = listOf(
+    SettingsCategory("general", stringResource(R.string.settings_category_general), stringResource(R.string.settings_category_general_summary), Icons.Outlined.Palette),
+    SettingsCategory("content", stringResource(R.string.settings_category_content), stringResource(R.string.settings_category_content_summary), Icons.Outlined.Visibility),
+    SettingsCategory("player", stringResource(R.string.settings_category_player), stringResource(R.string.settings_category_player_summary), Icons.Outlined.PlayCircle),
+    SettingsCategory("gestures", stringResource(R.string.settings_category_gestures), stringResource(R.string.settings_category_gestures_summary), Icons.Outlined.SwipeVertical),
+    SettingsCategory("captions", stringResource(R.string.settings_category_captions), stringResource(R.string.settings_category_captions_summary), Icons.Outlined.ClosedCaption),
+    SettingsCategory("shorts", stringResource(R.string.settings_category_shorts), stringResource(R.string.settings_category_shorts_summary), com.valortube.android.ui.icons.AppIcons.ShortsOutlined),
+    SettingsCategory("sponsorblock", stringResource(R.string.settings_category_sponsorblock), stringResource(R.string.settings_category_sponsorblock_summary), Icons.Outlined.Block),
+    SettingsCategory("ryd", stringResource(R.string.settings_category_ryd), stringResource(R.string.settings_category_ryd_summary), Icons.Outlined.ThumbDown),
+    SettingsCategory("dearrow", stringResource(R.string.settings_category_dearrow), stringResource(R.string.settings_category_dearrow_summary), Icons.Outlined.Title),
+    SettingsCategory("downloads", stringResource(R.string.settings_category_downloads), stringResource(R.string.settings_category_downloads_summary), Icons.Outlined.Download),
+    SettingsCategory("privacy", stringResource(R.string.settings_category_privacy), stringResource(R.string.settings_category_privacy_summary), Icons.Outlined.PrivacyTip),
+    SettingsCategory("backup", stringResource(R.string.settings_category_backup), stringResource(R.string.settings_category_backup_summary), Icons.Outlined.FileUpload),
+    SettingsCategory("network", stringResource(R.string.settings_category_network), stringResource(R.string.settings_category_network_summary), Icons.Outlined.Lan),
+    SettingsCategory("about", stringResource(R.string.settings_category_about), stringResource(R.string.settings_category_about_summary), Icons.Outlined.Info),
 )
 
 private val QUALITIES = listOf(0 to "Auto", 2160 to "2160p (4K)", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p", 240 to "240p", 144 to "144p")
@@ -239,7 +260,20 @@ private fun generalItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
         ) { e.set(K.formFactorOverride, listOf("auto", "phone", "tv", "car")[it]) },
         PrefItem.Choice("Grid columns", columns.map { it.second }, idx(columns, s.gridColumns), description = "Automatic fits as many columns as the screen width allows.") { e.set(K.gridColumns, columns[it].first) },
         PrefItem.Toggle("Navigation bar labels", "Labels are shown under the icons", "Only icons are shown", s.showNavLabels) { e.set(K.showNavLabels, it) },
-        PrefItem.Group("Content language"),
+        PrefItem.Group(e.context.getString(R.string.settings_language_group)),
+        PrefItem.Action(
+            e.context.getString(R.string.settings_app_language),
+            summary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                e.context.getString(R.string.settings_app_language_picker)
+            } else {
+                e.context.getString(R.string.settings_app_language_system)
+            },
+            icon = Icons.Outlined.Language,
+        ) {
+            if (!openAppLanguageSettings(e.context)) {
+                e.actions.toast(e.context.getString(R.string.settings_app_language_unavailable))
+            }
+        },
         PrefItem.Choice("YouTube language", LANGUAGES.map { it.second }, idx(LANGUAGES, s.contentLanguage), description = "Language of titles, dates and YouTube's text.") { e.set(K.contentLanguage, LANGUAGES[it].first) },
         PrefItem.Choice("Region", REGIONS.map { it.second }, idx(REGIONS, s.region), description = "Changes trending, Explore and search results. Automatic follows this device's current location.") { e.set(K.region, REGIONS[it].first) },
     )
@@ -728,9 +762,10 @@ fun SettingsScreen(category: String?) {
         export = { kind -> pendingExport = kind; exportLauncher.launch(kind.fileName) },
     )
 
-    val cat = SETTINGS_CATEGORIES.firstOrNull { it.key == category }
+    val categories = localizedSettingsCategories()
+    val cat = categories.firstOrNull { it.key == category }
     Column(Modifier.fillMaxSize()) {
-        if (cat == null) RootSettings(s, env) else {
+        if (cat == null) RootSettings(s, env, categories) else {
             BackTopBar(cat.title)
             Box(Modifier.fillMaxSize()) {
                 PrefList(
@@ -758,11 +793,11 @@ private fun BusyBanner(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun RootSettings(s: AppSettings, env: SettingsEnv) {
+private fun RootSettings(s: AppSettings, env: SettingsEnv, categories: List<SettingsCategory>) {
     var query by rememberSaveable { mutableStateOf("") }
     val isTv = LocalFormFactor.current == FormFactor.Tv
     val searchResultFirstFocus = remember { FocusRequester() }
-    BackTopBar("Settings")
+    BackTopBar(stringResource(R.string.settings_title))
     if (isTv) {
         TvSettingsSearchBar(
             query = query,
@@ -778,14 +813,14 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
             Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text("Search settings", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                if (query.isEmpty()) Text(stringResource(R.string.settings_search), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                 BasicTextField(
                     query, { query = it }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) { Icon(Icons.Outlined.Close, "Clear") }
+            if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) { Icon(Icons.Outlined.Close, stringResource(R.string.settings_clear)) }
         }
     }
     AnimatedContent(query.isBlank(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "settingsSearch") { browsing ->
@@ -793,7 +828,7 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
             item(key = "account", contentType = "account") {
                 AccountEntry(env, memoryKey = if (isTv) "settings:root:first" else null)
             }
-            items(SETTINGS_CATEGORIES, key = { it.key }, contentType = { "category" }) { cat ->
+            items(categories, key = { it.key }, contentType = { "category" }) { cat ->
                 BaseRow(
                     cat.title,
                     cat.summary,
@@ -808,7 +843,7 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
             }
         } else {
             // Build category items lazily when searching so browsing doesn't allocate every row.
-            val all = remember(s) { SETTINGS_CATEGORIES.map { it to categoryItems(it.key, s, env) } }
+            val all = remember(categories, s, env) { categories.map { it to categoryItems(it.key, s, env) } }
             val words = query.trim().lowercase().split(' ').filter { it.isNotBlank() }
             val results = all.flatMap { (cat, items) ->
                 items.filter { it !is PrefItem.Group && words.all { w -> it.search.lowercase().contains(w) || cat.title.lowercase().contains(w) } }.map { cat to it }
@@ -818,7 +853,7 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
                     it is PrefItem.Toggle || it is PrefItem.Choice || it is PrefItem.Input || it is PrefItem.Action
                 }
             }
-            if (results.isEmpty()) StateMessage(Icons.Outlined.Tune, "No settings match your search")
+            if (results.isEmpty()) StateMessage(Icons.Outlined.Tune, stringResource(R.string.settings_empty))
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 var last: SettingsCategory? = null
                 results.forEachIndexed { i, (cat, item) ->
@@ -1065,9 +1100,14 @@ private fun TvSettingsSearchBar(
 @Composable
 private fun AccountEntry(env: SettingsEnv, memoryKey: String? = null) {
     val account by env.c.account.account.collectAsState(null)
+    val webExpired by env.c.account.webExpired.collectAsState()
     BaseRow(
-        account?.name ?: "Sign in",
-        account?.let { listOfNotNull(it.handle, "Google account, sync and sign-out").joinToString(" · ") } ?: "Like, subscribe and comment with your YouTube account",
+        account?.name ?: stringResource(R.string.settings_sign_in),
+        when {
+            webExpired && account != null -> "Google session expired · tap to sign in again"
+            account != null -> listOfNotNull(account?.handle, stringResource(R.string.settings_account_signed_in)).joinToString(" · ")
+            else -> stringResource(R.string.settings_account_signed_out)
+        },
         onClick = { env.actions.openAccount() },
         memoryKey = memoryKey,
         leading = {
@@ -1077,6 +1117,15 @@ private fun AccountEntry(env: SettingsEnv, memoryKey: String? = null) {
             }
         },
     )
+}
+
+private fun openAppLanguageSettings(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_LOCALE_SETTINGS).apply {
+        data = android.net.Uri.fromParts("package", context.packageName, null)
+        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching { context.startActivity(intent); true }.getOrDefault(false)
 }
 
 private suspend fun readText(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {

@@ -18,6 +18,7 @@ interface AppActions {
     fun openChannel(url: String, name: String? = null)
     fun openPlaylist(url: String)
     fun openLocalPlaylist(id: Long)
+    fun openWatchLater() { openLocalPlaylist(com.valortube.android.data.db.AppDatabase.WATCH_LATER) }
     fun openSearch(query: String? = null)
     fun openSettings(category: String? = null)
     fun openHistory()

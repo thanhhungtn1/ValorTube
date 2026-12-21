@@ -39,11 +39,16 @@ object InnerTube {
 
     @Volatile var language: String = "en"
     @Volatile var region: String = "US"
+    @Volatile var onWebSessionRefused: ((InnerTubeAuth.Cookies) -> Unit)? = null
 
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val JSON_TYPE = "application/json".toMediaType()
 
     class ApiException(val status: Int, message: String) : IOException(message)
+
+    /** True when YouTube answered a web request as signed out (expired/rotated cookies). */
+    fun isLoggedOut(response: JsonElement?): Boolean =
+        J.bool(J.at(response, "/responseContext/mainAppWebResponseContext/loggedOut")) == true
 
     /** Posts to youtubei/v1/[endpoint] with the client context added to [body]. */
     suspend fun call(
@@ -90,10 +95,17 @@ object InnerTube {
         Http.client.newCall(req).execute().use { r ->
             val text = r.body.string()
             if (!r.isSuccessful) {
+                if (auth is InnerTubeAuth.Cookies && r.code in 401..403) {
+                    onWebSessionRefused?.invoke(auth)
+                }
                 val msg = runCatching { J.s(json.parseToJsonElement(text), "/error/message") }.getOrNull()
                 throw ApiException(r.code, msg ?: "YouTube answered HTTP ${r.code}")
             }
-            json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Unexpected YouTube response")
+            val parsed = json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Unexpected YouTube response")
+            if (auth is InnerTubeAuth.Cookies && isLoggedOut(parsed)) {
+                onWebSessionRefused?.invoke(auth)
+            }
+            parsed
         }
     }
 

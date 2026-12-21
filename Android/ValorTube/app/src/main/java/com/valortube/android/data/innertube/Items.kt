@@ -26,6 +26,8 @@ class ShelfPage(val shelves: List<Shelf>, val continuation: String?)
 
 /** Walks any Innertube response and collects recognizable items (port of the desktop's collect_items). */
 internal object Items {
+    private val NOT_INTERESTED_ICONS = setOf("NOT_INTERESTED", "DO_NOT_DISTURB")
+
     fun channelUrl(id: String) = "https://www.youtube.com/channel/$id"
 
     fun collect(v: JsonElement?): ItemPage {
@@ -113,6 +115,7 @@ internal object Items {
             isLive = live, isUpcoming = r["upcomingEventData"] != null,
             isShort = J.at(r, "/navigationEndpoint/reelWatchEndpoint") != null,
             verified = badges.contains("VERIFIED"),
+            feedbackToken = J.feedbackToken(r, NOT_INTERESTED_ICONS),
         )
     }
 
@@ -121,6 +124,7 @@ internal object Items {
         return VideoItem(
             id = id, title = J.text(r["headline"]), thumbnail = "https://i.ytimg.com/vi/$id/oar2.jpg",
             viewCount = J.parseCount(J.optText(r["viewCountText"])), isShort = true,
+            feedbackToken = J.feedbackToken(r, NOT_INTERESTED_ICONS),
         )
     }
 
@@ -131,6 +135,7 @@ internal object Items {
             id = id, title = J.s(r, "/overlayMetadata/primaryText/content").orEmpty(),
             thumbnail = J.bestThumb(r["thumbnail"]) ?: "https://i.ytimg.com/vi/$id/oar2.jpg",
             viewCount = J.parseCount(J.s(r, "/overlayMetadata/secondaryText/content")), isShort = true,
+            feedbackToken = J.feedbackToken(r, NOT_INTERESTED_ICONS),
         )
     }
 
@@ -150,12 +155,16 @@ internal object Items {
         for (line in J.arr(meta["lines"])) for (item in J.arr(J.at(line, "/lineRenderer/items"))) {
             val r = item["lineItemRenderer"] ?: item
             if (channelId == null) channelId = J.str(J.find(r, "browseEndpoint")["browseId"])?.takeIf { it.startsWith("UC") }
-            val tx = J.text(r["text"]).trim().trim('•').trim()
+            val rawTx = J.text(r["text"]).trim().trim('•').trim()
+            // TV short forms ("830", "1 sa. önce") carry full words in the accessibility label.
+            val tx = J.s(r, "/text/accessibility/accessibilityData/label")
+                ?.trim()?.takeIf { it.firstOrNull()?.isDigit() == true } ?: rawTx
             if (tx.isNotEmpty()) parts += tx
         }
         if (channelId == null) channelId = J.findAll(t, "browseEndpoint").mapNotNull { J.str(it["browseId"]) }.firstOrNull { it.startsWith("UC") }
         val published = parts.firstOrNull { it.lowercase().let { l -> "ago" in l || "streamed" in l } }
-        val views = parts.firstOrNull { it.lowercase().let { l -> "view" in l || "watching" in l } }
+            ?: parts.firstOrNull { J.parseRelativeTime(it) != null }
+        val views = parts.firstOrNull { it.lowercase().let { l -> "view" in l || "watching" in l } || J.isCountText(it) }
             ?: parts.drop(1).firstOrNull { it != published && it.firstOrNull()?.isDigit() == true }
         val channel = parts.firstOrNull { it != views && it != published }.orEmpty()
         val dur = J.parseDuration(badge)
@@ -164,6 +173,7 @@ internal object Items {
             channelUrl = channelId?.let(::channelUrl).orEmpty(),
             thumbnail = J.bestThumb(images) ?: VideoItem.thumbnailFor(id), durationSec = dur ?: 0,
             viewCount = J.parseCount(views), uploadedText = published, uploadedAt = J.parseRelativeTime(published), isLive = live,
+            feedbackToken = J.feedbackToken(t, NOT_INTERESTED_ICONS),
         )
     }
 
@@ -189,14 +199,14 @@ internal object Items {
             val low = tx.lowercase()
             when {
                 browse != null && browse.startsWith("UC") -> { channelName = tx; channelId = browse }
-                "view" in low || "watching" in low || "waiting" in low -> views = tx
+                "view" in low || "watching" in low || "waiting" in low || J.isCountText(tx) -> views = tx
                 "ago" in low || "streamed" in low || "premiere" in low || "scheduled" in low -> published = tx
                 else -> others += tx
             }
         }
         if (channelId == null) channelId = J.s(meta, "/image/decoratedAvatarViewModel/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId")
         if (channelId == null) channelId = J.findAll(l, "browseEndpoint").mapNotNull { J.str(it["browseId"]) }.firstOrNull { it.startsWith("UC") }
-        if (channelName == null) channelName = others.firstOrNull()
+        if (channelName == null) channelName = others.firstOrNull { it.firstOrNull()?.isDigit() != true }
         // Collaborations show a stack of avatars instead of one: take the first.
         val avatar = J.smallThumb(J.at(meta, "/image/decoratedAvatarViewModel/avatar/avatarViewModel/image"))
             ?: J.findAll(meta["image"], "avatarViewModel").firstNotNullOfOrNull { J.smallThumb(it["image"]) }
@@ -213,6 +223,7 @@ internal object Items {
                     viewCount = J.parseCount(v), uploadedText = pub, uploadedAt = J.parseRelativeTime(pub),
                     isLive = live, isUpcoming = badges.any { it.equals("upcoming", true) },
                     isShort = type == "LOCKUP_CONTENT_TYPE_SHORT",
+                    feedbackToken = J.feedbackToken(l, NOT_INTERESTED_ICONS),
                 )
             }
             "LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_PODCAST", "LOCKUP_CONTENT_TYPE_ALBUM",

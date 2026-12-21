@@ -49,7 +49,9 @@ import com.valortube.android.ui.screens.library.HistoryScreen
 import com.valortube.android.ui.screens.library.LibraryScreen
 import com.valortube.android.ui.screens.library.LocalPlaylistScreen
 import com.valortube.android.ui.screens.playlist.PlaylistScreen
+import com.valortube.android.ui.screens.search.FiltersSheet
 import com.valortube.android.ui.screens.search.SearchScreen
+import com.valortube.android.data.innertube.SearchFilters
 import com.valortube.android.ui.screens.settings.SettingsScreen
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.emptyFlow
@@ -78,6 +80,13 @@ internal fun warmUpNativeGraphics() {
     coil3.SingletonImageLoader.setUnsafe(
         app.newImageLoader(app).newBuilder().allowHardware(false).crossfade(false)
             .decoderCoroutineContext(kotlinx.coroutines.Dispatchers.Main).build()
+    )
+}
+
+internal fun assumeLiveScreens() {
+    org.junit.Assume.assumeTrue(
+        "Live YouTube screen tests skipped unless -PliveScreens=true",
+        System.getProperty("valortube.liveScreens") == "true",
     )
 }
 
@@ -253,6 +262,7 @@ class ScreensTest {
     }
 
     @Test fun searchLive() {
+        assumeLiveScreens()
         host { SearchScreen("lofi hip hop") }
         waitFor { exists(" views") || exists("subscribers") }
         settle(6000)
@@ -260,6 +270,7 @@ class ScreensTest {
     }
 
     @Test fun channelLive() {
+        assumeLiveScreens()
         host { ChannelScreen("https://www.youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ", "Marques Brownlee") }
         waitFor { exists("sections") }
         settle(6000)
@@ -267,6 +278,7 @@ class ScreensTest {
     }
 
     @Test fun playlistLive() {
+        assumeLiveScreens()
         host { PlaylistScreen("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI") }
         waitFor { exists("Play all") }
         settle(6000)
@@ -283,6 +295,7 @@ class ScreensTest {
 
     /** The TV sign-in asks Google for a real code (nothing is approved, so nothing is stored). */
     @Test fun accountCodeLive() {
+        assumeLiveScreens()
         host { com.valortube.android.ui.screens.account.AccountScreen(onWebSignIn = {}) }
         compose.onNode(hasText("Sign in with a code")).performClick()
         waitFor(60_000) { exists("youtube.com/activate") && exists("Waiting for you to approve") }
@@ -292,6 +305,7 @@ class ScreensTest {
     }
 
     @Test fun commentsLive() {
+        assumeLiveScreens()
         val ctrl = com.valortube.android.ui.screens.comments.CommentsController(kotlinx.coroutines.MainScope(), c, "dQw4w9WgXcQ")
         host {
             com.valortube.android.ui.screens.comments.CommentsSection(
@@ -317,20 +331,20 @@ class ScreensTest {
         }
     }
 
+    /** The sheet itself needs no network: applying it must return the selected filters. */
     @Test fun searchFiltersSheet() {
-        host { SearchScreen("lofi hip hop") }
-        waitFor { exists(" views") }
-        compose.onNode(hasContentDescription("Search filters")).performClick()
+        var applied: SearchFilters? = null
+        host { FiltersSheet(SearchFilters(), onDismiss = {}) { applied = it } }
         settle(1000)
-        shot("search_filters")
         compose.onNode(hasText("This week")).performClick()
+        shot("search_filters")
         compose.onNode(hasText("Apply")).performClick()
-        waitFor { exists(" views") && !exists("This week") }
-        settle(4000)
-        shot("search_filtered")
+        compose.waitUntil(5_000) { applied != null }
+        assert(applied?.date == 3) { "Applying the sheet should request This week, got $applied" }
     }
 
     @Test fun shortsLive() {
+        assumeLiveScreens()
         host { com.valortube.android.ui.screens.shorts.ShortsScreen(session = null) }
         waitFor(90_000) { exists("Comments") || exists("Couldn't") }
         settle(5000)
@@ -341,6 +355,7 @@ class ScreensTest {
 
     /** The whole app: Home feed, tabs and navigation, and the watch page with a real video. */
     @Test fun appTour() {
+        assumeLiveScreens()
         compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
         waitFor(120_000) { exists(" views") }
         settle(8000)
@@ -397,6 +412,7 @@ class LightScreensTest {
     @org.junit.Before fun warmUp() = warmUpNativeGraphics()
 
     @Test fun homeLight() {
+        assumeLiveScreens()
         compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
         compose.waitUntil(120_000) { compose.onAllNodes(hasText(" views", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         val end = System.currentTimeMillis() + 8000

@@ -1,5 +1,8 @@
 package com.valortube.android.ui
 
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import com.valortube.android.R
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -125,7 +128,7 @@ private data class MenuTarget(val video: VideoItem, val playlistId: Long?, val f
 
 data class ShortsSession(val list: List<VideoItem>, val start: Int)
 
-private data class Tab(val route: Any, val label: String, val icon: ImageVector, val iconSelected: ImageVector)
+private data class Tab(val route: Any, @param:StringRes val label: Int, val icon: ImageVector, val iconSelected: ImageVector)
 
 @Composable
 fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<String>, openPlayer: Flow<Unit>, openDownloads: Flow<Unit>) {
@@ -211,6 +214,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 override fun openChannel(url: String, name: String?) { dismissKeyboard(); collapsePlayer(); nav.navigate(ChannelRoute(url, name)) }
                 override fun openPlaylist(url: String) { dismissKeyboard(); collapsePlayer(); nav.navigate(PlaylistRoute(url)) }
                 override fun openLocalPlaylist(id: Long) { dismissKeyboard(); collapsePlayer(); nav.navigate(LocalPlaylistRoute(id)) }
+                override fun openWatchLater() { dismissKeyboard(); collapsePlayer(); nav.navigate(WatchLaterRoute) }
                 override fun openSearch(query: String?) { collapsePlayer(); nav.navigate(SearchRoute(query)) }
                 override fun openSettings(category: String?) { dismissKeyboard(); collapsePlayer(); nav.navigate(SettingsRoute(category)) }
                 override fun openHistory() { dismissKeyboard(); nav.navigate(HistoryRoute) }
@@ -239,7 +243,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                         when (val r = container.youtube.resolveLink(url)) {
                             is ResolvedLink.Video -> playVideo(VideoItem(r.id, ""), startMs = r.startSec * 1000)
                             is ResolvedLink.Channel -> openChannel(r.url)
-                            is ResolvedLink.Playlist -> openPlaylist(r.url)
+                            is ResolvedLink.Playlist -> if (com.valortube.android.ui.screens.library.isWatchLaterPlaylistUrl(r.url)) openWatchLater() else openPlaylist(r.url)
                             null -> openUrl(url)
                         }
                     }
@@ -307,10 +311,10 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val density = LocalDensity.current
 
             val tabs = buildList {
-                add(Tab(HomeRoute, "Home", AppIcons.HomeOutlined, AppIcons.Home))
-                if (!settings.hideShortsNavButton) add(Tab(ShortsRoute, "Shorts", AppIcons.ShortsOutlined, AppIcons.Shorts))
-                add(Tab(SubscriptionsRoute, "Subscriptions", AppIcons.SubsOutlined, AppIcons.Subs))
-                add(Tab(LibraryRoute, "You", AppIcons.LibraryOutlined, AppIcons.Library))
+                add(Tab(HomeRoute, R.string.nav_home, AppIcons.HomeOutlined, AppIcons.Home))
+                if (!settings.hideShortsNavButton) add(Tab(ShortsRoute, R.string.nav_shorts, AppIcons.ShortsOutlined, AppIcons.Shorts))
+                add(Tab(SubscriptionsRoute, R.string.nav_subs, AppIcons.SubsOutlined, AppIcons.Subs))
+                add(Tab(LibraryRoute, R.string.nav_you, AppIcons.LibraryOutlined, AppIcons.Library))
             }
             val start: Any = remember {
                 when (settings.startPage) {
@@ -352,6 +356,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     composable<ChannelRoute> { val r = it.toRoute<ChannelRoute>(); ChannelScreen(r.url, r.name) }
                     composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().url) }
                     composable<LocalPlaylistRoute> { LocalPlaylistScreen(it.toRoute<LocalPlaylistRoute>().id) }
+                    composable<WatchLaterRoute> { com.valortube.android.ui.screens.library.WatchLaterScreen() }
                     composable<HistoryRoute> { HistoryScreen() }
                     composable<DownloadsRoute> { DownloadsScreen() }
                     composable<ChannelsRoute> { ChannelsScreen() }
@@ -459,12 +464,13 @@ private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
+        val labelText = stringResource(tab.label)
         val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         androidx.compose.animation.Crossfade(selected, label = "navIcon") { sel ->
-            Icon(if (sel) tab.iconSelected else tab.icon, tab.label, Modifier.size(if (showLabel) 24.dp else 26.dp), tint = tint)
+            Icon(if (sel) tab.iconSelected else tab.icon, labelText, Modifier.size(if (showLabel) 24.dp else 26.dp), tint = tint)
         }
         if (showLabel) Text(
-            tab.label, fontSize = 10.sp, lineHeight = 14.sp, style = MaterialTheme.typography.labelSmall,
+            labelText, fontSize = 10.sp, lineHeight = 14.sp, style = MaterialTheme.typography.labelSmall,
             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
             maxLines = 1,

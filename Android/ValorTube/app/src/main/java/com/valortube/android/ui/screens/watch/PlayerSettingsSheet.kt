@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Loop
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -53,10 +54,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.valortube.android.player.PlayerManager
 import com.valortube.android.player.PlayerState
+import com.valortube.android.player.orderedTranslateLangs
+import com.valortube.android.player.translateLangName
 import com.valortube.android.util.Format
 import com.valortube.android.util.speed
 
-private enum class Page { Main, Quality, Speed, Captions, Audio, Sleep }
+private enum class Page { Main, Quality, Speed, Captions, CaptionTranslate, Audio, Sleep, AbRepeat }
 
 /** The player's gear menu: quality, speed, captions, audio track, loop, sleep timer... */
 @Composable
@@ -96,11 +99,25 @@ fun PlayerSettingsSheet(
                         }
                         if (!state.audioOnly && state.qualities.isNotEmpty()) MenuRow(Icons.Outlined.Tune, "Quality", qualityLabel, isLandscape) { page = Page.Quality }
                         if (state.current?.isLive != true) MenuRow(Icons.Outlined.Speed, "Playback speed", if (state.speed == 1f) "Normal" else Format.speed(state.speed), isLandscape) { page = Page.Speed }
-                        MenuRow(Icons.Outlined.ClosedCaption, "Captions", state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: if (state.captions.isEmpty()) "Unavailable" else "Off", isLandscape) {
-                            if (state.captions.isNotEmpty()) page = Page.Captions
+                        val hasCaptions = state.captions.isNotEmpty() || state.details?.captions?.isNotEmpty() == true
+                        val captionSummary = when {
+                            state.captionTranslate.isNotBlank() && state.selectedCaption != null -> "Auto (${translateLangName(state.captionTranslate)})"
+                            else -> state.captions.firstOrNull { it.id == state.selectedCaption }?.label
+                                ?: if (!hasCaptions) "Unavailable" else "Off"
+                        }
+                        MenuRow(Icons.Outlined.ClosedCaption, "Captions", captionSummary, isLandscape) {
+                            if (hasCaptions) page = Page.Captions
                         }
                         if (state.audioTracks.size > 1) MenuRow(Icons.AutoMirrored.Outlined.VolumeUp, "Audio track", state.audioTracks.firstOrNull { it.id == state.selectedAudio }?.label ?: "Default", isLandscape) { page = Page.Audio }
                         ToggleRow(Icons.Outlined.Loop, "Loop video", state.loop, isLandscape) { manager.setLoop(it) }
+                        if (state.current?.isLive != true) {
+                            val abValue = when {
+                                state.repeatA != null && state.repeatB != null -> "${Format.position(state.repeatA)} – ${Format.position(state.repeatB)}"
+                                state.repeatA != null -> "A: ${Format.position(state.repeatA)}"
+                                else -> "Off"
+                            }
+                            MenuRow(Icons.Outlined.Loop, "A-B repeat", abValue, isLandscape) { page = Page.AbRepeat }
+                        }
                         if (state.current?.isLive != true) ToggleRow(Icons.Outlined.Headphones, "Audio only", state.audioOnly, isLandscape) { manager.setAudioOnly(it); onDismiss() }
                         ToggleRow(Icons.Outlined.AspectRatio, "Zoom to fill", zoom, isLandscape) { onZoom(it) }
                         MenuRow(Icons.Outlined.Bedtime, "Sleep timer", when {
@@ -133,7 +150,22 @@ fun PlayerSettingsSheet(
                     Page.Captions -> {
                         Header("Captions", isLandscape) { page = Page.Main }
                         Choice("Off", null, state.selectedCaption == null, isLandscape) { manager.selectCaption(null); onDismiss() }
-                        state.captions.forEach { c -> Choice(c.label, null, state.selectedCaption == c.id, isLandscape) { manager.selectCaption(c.id); onDismiss() } }
+                        val canTranslate = !state.offline && (state.details?.captions?.isNotEmpty() == true || state.captions.isNotEmpty())
+                        if (canTranslate) {
+                            val tLabel = state.captionTranslate.takeIf { it.isNotBlank() }?.let(::translateLangName) ?: "Off"
+                            MenuRow(Icons.Outlined.Translate, "Auto-translate", tLabel, isLandscape) { page = Page.CaptionTranslate }
+                        }
+                        state.captions.filter { !it.isTranslated }.forEach { c -> Choice(c.label, null, state.selectedCaption == c.id, isLandscape) { manager.selectCaption(c.id); onDismiss() } }
+                    }
+                    Page.CaptionTranslate -> {
+                        Header("Auto-translate", isLandscape) { page = Page.Captions }
+                        Choice("Off", null, state.captionTranslate.isBlank(), isLandscape) { manager.selectCaptionTranslate(""); onDismiss() }
+                        orderedTranslateLangs().forEach { lang ->
+                            Choice(lang.name, lang.code, state.captionTranslate == lang.code, isLandscape) {
+                                manager.selectCaptionTranslate(lang.code)
+                                onDismiss()
+                            }
+                        }
                     }
                     Page.Audio -> {
                         Header("Audio track", isLandscape) { page = Page.Main }
@@ -144,6 +176,23 @@ fun PlayerSettingsSheet(
                         Choice("Off", null, state.sleepAt == 0L && !state.sleepAtEnd, isLandscape) { manager.setSleepTimer(0); onDismiss() }
                         listOf(10, 15, 20, 30, 45, 60).forEach { m -> Choice("$m minutes", null, false, isLandscape) { manager.setSleepTimer(m); onDismiss() } }
                         Choice("End of video", null, state.sleepAtEnd, isLandscape) { manager.setSleepTimer(-1); onDismiss() }
+                    }
+                    Page.AbRepeat -> {
+                        Header("A-B repeat", isLandscape) { page = Page.Main }
+                        Choice("Set A (current)", state.repeatA?.let { Format.position(it) }, state.repeatA != null, isLandscape) {
+                            manager.setRepeatA()
+                            onDismiss()
+                        }
+                        Choice("Set B (current)", state.repeatB?.let { Format.position(it) }, state.repeatB != null, isLandscape) {
+                            manager.setRepeatB()
+                            onDismiss()
+                        }
+                        if (state.repeatA != null || state.repeatB != null) {
+                            Choice("Clear A-B repeat", null, false, isLandscape) {
+                                manager.clearAbRepeat()
+                                onDismiss()
+                            }
+                        }
                     }
                 }
             }

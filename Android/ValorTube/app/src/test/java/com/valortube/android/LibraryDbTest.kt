@@ -167,4 +167,23 @@ class LibraryDbTest {
             settings.resetAll()
         }
     }
+
+    @Test fun historyPreservesIsShortAcrossRewatchAndImport() = runBlocking {
+        put(K.saveWatchHistory, true) { it.saveWatchHistory }
+        val shortVid = VideoItem("short01", "Short clip", isShort = true)
+        lib.recordWatch(shortVid)
+        assertTrue(db.history().get("short01")!!.isShort)
+
+        // Watching again from a context that lost isShort preserves isShort = true and vertical thumb.
+        lib.recordWatch(VideoItem("short01", "Short clip", isShort = false))
+        val rewatched = db.history().get("short01")!!
+        assertTrue(rewatched.isShort)
+        assertTrue(rewatched.thumbnail.endsWith("/oar2.jpg"))
+
+        // Importing a non-Short history entry upgrades it if YouTube later marks it as a Short.
+        lib.importHistory(listOf(VideoItem("short02", "Imp", isShort = false)))
+        assertFalse(db.history().get("short02")!!.isShort)
+        lib.importHistory(listOf(VideoItem("short02", "Imp", isShort = true)))
+        assertTrue(db.history().get("short02")!!.isShort)
+    }
 }

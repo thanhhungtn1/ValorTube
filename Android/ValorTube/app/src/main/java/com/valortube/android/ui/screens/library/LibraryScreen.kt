@@ -121,9 +121,16 @@ fun LibraryScreen() {
                     else -> LazyRow(state = historyRow, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(list, key = { it.videoId }) { h ->
                             val v = h.toVideo()
+                            val shortQueue = remember(list) { list.map { it.toVideo() }.filter { it.isShort } }
                             Column(
                                 Modifier.width(160.dp).clip(RoundedCornerShape(8.dp))
-                                    .combinedClickable(onClick = { actions.playVideo(v) }, onLongClick = { actions.showVideoMenu(v, fromHistory = true) })
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (v.isShort && !settings.shortsInRegularPlayer) actions.openShort(v, shortQueue)
+                                            else actions.playVideo(v)
+                                        },
+                                        onLongClick = { actions.showVideoMenu(v, fromHistory = true) },
+                                    )
                                     .animateItem(),
                             ) {
                                 VideoThumbnail(v, Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), progress = progress[v.id] ?: 0f)
@@ -148,16 +155,29 @@ fun LibraryScreen() {
             }
             item(key = "playlists") {
                 LazyRow(state = playlistRow, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(playlists, key = { "l" + it.id }) { p -> LocalPlaylistTile(p) { actions.openLocalPlaylist(p.id) } }
+                    items(playlists, key = { "l" + it.id }) { p ->
+                        LocalPlaylistTile(p) {
+                            if (account != null && p.id == AppDatabase.WATCH_LATER) actions.openWatchLater()
+                            else actions.openLocalPlaylist(p.id)
+                        }
+                    }
                     items(saved, key = { "s" + it.url }) { p -> SavedPlaylistTile(p) { actions.openPlaylist(p.url) } }
                     item(key = "new") { NewPlaylistTile { creating = true } }
                 }
                 Spacer(Modifier.height(12.dp))
             }
             item(key = "links") {
+                val localWatchLaterCount = playlists.firstOrNull { it.id == AppDatabase.WATCH_LATER }?.count ?: 0
                 Column {
                     LibraryLink(Icons.Outlined.History, "History", null) { actions.openHistory() }
-                    LibraryLink(Icons.Outlined.WatchLater, "Watch later", playlists.firstOrNull { it.id == AppDatabase.WATCH_LATER }?.count?.let { "$it videos" }) { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) }
+                    if (account != null) {
+                        LibraryLink(Icons.Outlined.WatchLater, "Watch later", "YouTube playlist") { actions.openWatchLater() }
+                        if (localWatchLaterCount > 0) {
+                            LibraryLink(Icons.Outlined.WatchLater, "Watch later on this device", "$localWatchLaterCount videos") { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) }
+                        }
+                    } else {
+                        LibraryLink(Icons.Outlined.WatchLater, "Watch later", localWatchLaterCount.takeIf { it > 0 }?.let { "$it videos" }) { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) }
+                    }
                     LibraryLink(Icons.Outlined.ThumbUp, "Liked videos", playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { "$it videos" }) { actions.openLocalPlaylist(AppDatabase.LIKED) }
                     LibraryLink(Icons.Outlined.Download, "Downloads", downloads.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" }) { actions.openDownloads() }
                     LibraryLink(Icons.Outlined.Subscriptions, "Subscriptions", subs.size.takeIf { it > 0 }?.let { "$it channels" }) { actions.openSubscriptionsManager() }

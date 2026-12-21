@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="nav_subs">Kênh đăng ký</string>
+    <string name="nav_you">Bạn</string>
+    <string name="action_search">Tìm kiếm</string>
+    <string name="action_settings">Cài đặt</string>
+    <string name="action_back">Quay lại</string>
+    <string name="home_all">Tất cả</string>
+    <string name="home_recent">Mới tải lên</string>
+    <string name="home_gaming">Trò chơi</string>
+    <string name="home_music">Âm nhạc</string>
+    <string name="home_movies">Phim &amp; trailer</string>
+    <string name="home_podcasts">Podcast</string>
+    <string name="home_live">Trực tiếp</string>
+    <string name="home_no_recent">Không có video mới</string>
+    <string name="home_empty">Chưa có nội dung</string>
+    <string name="home_subscribe">Đăng ký kênh để xem các video mới trong hai tuần qua tại đây.</string>
+    <string name="home_refresh">Kéo xuống để làm mới.</string>
+</resources>

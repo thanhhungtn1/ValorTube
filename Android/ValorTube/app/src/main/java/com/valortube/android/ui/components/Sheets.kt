@@ -123,9 +123,13 @@ fun VideoMenuSheet(
             if (!fromHistory) MenuItem(Icons.Outlined.NotInterested, "Not interested") {
                 val id = video.id
                 c.scope.launch {
-                    c.settings.edit { it[com.valortube.android.data.prefs.K.notInterested] = (it[com.valortube.android.data.prefs.K.notInterested] ?: emptySet()) + id }
-                    actions.toast("Video removed. You won't see it in your feeds again.", "Undo") {
-                        c.scope.launch { c.settings.edit { it[com.valortube.android.data.prefs.K.notInterested] = (it[com.valortube.android.data.prefs.K.notInterested] ?: emptySet()) - id } }
+                    val sent = c.engagement.markNotInterested(video)
+                    if (sent) {
+                        actions.toast("Not interested — told YouTube")
+                    } else {
+                        actions.toast("Video removed. You won't see it in your feeds again.", "Undo") {
+                            c.scope.launch { c.settings.edit { it[com.valortube.android.data.prefs.K.notInterested] = (it[com.valortube.android.data.prefs.K.notInterested] ?: emptySet()) - id } }
+                        }
                     }
                 }
                 onDismiss()

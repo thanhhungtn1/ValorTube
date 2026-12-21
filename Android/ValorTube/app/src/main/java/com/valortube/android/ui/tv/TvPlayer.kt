@@ -114,6 +114,8 @@ import com.valortube.android.data.model.Comment
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.data.prefs.K
 import com.valortube.android.player.QualityOption
+import com.valortube.android.player.orderedTranslateLangs
+import com.valortube.android.player.translateLangName
 import com.valortube.android.ui.screens.watch.LiveChatPanel
 import com.valortube.android.ui.screens.watch.VideoSurface
 import com.valortube.android.ui.screens.watch.WatchViewModel
@@ -123,7 +125,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 
-private enum class TvMenu { Settings, Quality, Speed, Captions, Audio, Sleep }
+private enum class TvMenu { Settings, Quality, Speed, Captions, CaptionTranslate, Audio, Sleep, AbRepeat }
 
 /** Set by controls when they gain focus, so the root key handler knows
  *  Center/Left/Right belong to a button rather than the video/seekbar. */
@@ -298,7 +300,9 @@ fun TvPlayer(
     }
 
     BackHandler(enabled = menu != null) {
-        if (menu != TvMenu.Settings && menuBackToSettings) {
+        if (menu == TvMenu.CaptionTranslate) {
+            menu = TvMenu.Captions
+        } else if (menu != TvMenu.Settings && menuBackToSettings) {
             menuBackToSettings = false
             menu = TvMenu.Settings
         } else {
@@ -720,6 +724,16 @@ fun TvPlayer(
                                                 menuBackToSettings = false
                                                 menu = TvMenu.Quality
                                             }
+                                            if (state.current?.isLive == true || state.details?.isLive == true || video.isLive) {
+                                                Spacer(Modifier.width(12.dp))
+                                                TvLiveEdgePill(
+                                                    container = container,
+                                                    modifier = Modifier.focusProperties { up = seekbarFocus; down = firstActionFocus },
+                                                ) {
+                                                    focusedZone = "transport"
+                                                    container.player.seekToLiveEdge()
+                                                }
+                                            }
                                         }
 
                                         // Compact Actions row (no Queue button; Down reveals Related videos).
@@ -1094,7 +1108,7 @@ fun TvPlayer(
                     menu = current,
                     onClose = { menuBackToSettings = false; menu = null },
                     onToast = onToast,
-                    onNavigate = { menuBackToSettings = true; menu = it },
+                    onNavigate = { if (menu == TvMenu.Settings) menuBackToSettings = true; menu = it },
                     zoomed = zoom,
                     onZoomToggle = { zoom = !zoom },
                     showStats = stats,
@@ -1182,7 +1196,27 @@ private fun TvSeekbar(
                     )
                 }
             }
+            if (state.repeatA != null && state.repeatB != null && state.repeatB!! > state.repeatA!!) {
+                val aFrac = (state.repeatA!!.toFloat() / total).coerceIn(0f, 1f)
+                val bFrac = (state.repeatB!!.toFloat() / total).coerceIn(0f, 1f)
+                Box(
+                    Modifier.offset(x = maxWidth * aFrac, y = 0.dp)
+                        .width(maxWidth * (bFrac - aFrac))
+                        .height(trackH)
+                        .align(Alignment.CenterStart)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color(0xFF4FC3F7).copy(alpha = 0.55f)),
+                )
+            }
             Box(Modifier.fillMaxWidth(posFrac).height(trackH).align(Alignment.CenterStart).clip(RoundedCornerShape(3.dp)).background(StreamTubeTheme.extra.brand))
+            state.repeatA?.let { a ->
+                val frac = (a.toFloat() / total).coerceIn(0f, 1f)
+                Box(Modifier.offset(x = maxWidth * frac - 1.5.dp, y = 0.dp).width(3.dp).height(trackH + 6.dp).align(Alignment.CenterStart).background(Color.White))
+            }
+            state.repeatB?.let { b ->
+                val frac = (b.toFloat() / total).coerceIn(0f, 1f)
+                Box(Modifier.offset(x = maxWidth * frac - 1.5.dp, y = 0.dp).width(3.dp).height(trackH + 6.dp).align(Alignment.CenterStart).background(Color.White))
+            }
             val thumbSize = if (focused) 16.dp else 10.dp
             Box(
                 Modifier.offset(x = maxWidth * posFrac - thumbSize / 2, y = 0.dp)
@@ -1193,10 +1227,22 @@ private fun TvSeekbar(
                     .border(if (focused) 2.5.dp else 0.dp, if (focused) Color.White else Color.Transparent, CircleShape),
             )
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(Format.position(progress.positionMs), fontSize = 13.sp, color = Color.White.copy(alpha = 0.88f))
             Spacer(Modifier.weight(1f))
-            Text(Format.position(progress.durationMs), fontSize = 13.sp, color = Color.White.copy(alpha = 0.88f))
+            if (state.current?.isLive == true || state.details?.isLive == true) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (progress.behindLive) Color.White.copy(alpha = 0.6f) else StreamTubeTheme.extra.live),
+                    )
+                    Text("LIVE", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.92f))
+                }
+            } else {
+                Text(Format.position(progress.durationMs), fontSize = 13.sp, color = Color.White.copy(alpha = 0.88f))
+            }
         }
     }
 }
@@ -1235,8 +1281,10 @@ private fun TvMenuPanel(
                         TvMenu.Quality -> "Quality"
                         TvMenu.Speed -> "Playback speed"
                         TvMenu.Captions -> "Captions"
+                        TvMenu.CaptionTranslate -> "Auto-translate"
                         TvMenu.Audio -> "Audio track"
                         TvMenu.Sleep -> "Sleep timer"
+                        TvMenu.AbRepeat -> "A-B repeat"
                     },
                     fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 )
@@ -1255,11 +1303,25 @@ private fun TvMenuPanel(
                                 ) { onNavigate(TvMenu.Quality) }
                             }
                             item { TvMenuRow("Playback speed", selected = false) { onNavigate(TvMenu.Speed) } }
-                            item { TvMenuRow("Captions", selected = false) { onNavigate(TvMenu.Captions) } }
+                            item {
+                                val capSub = when {
+                                    state.captionTranslate.isNotBlank() && state.selectedCaption != null -> "Auto (${translateLangName(state.captionTranslate)})"
+                                    else -> state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: "Off"
+                                }
+                                TvMenuRow("Captions", selected = state.selectedCaption != null, subtitle = capSub) { onNavigate(TvMenu.Captions) }
+                            }
                             item { TvMenuRow("Audio track", selected = false) { onNavigate(TvMenu.Audio) } }
                             item { TvMenuRow("Sleep timer", selected = false) { onNavigate(TvMenu.Sleep) } }
                             item { TvMenuRow("Video zoom", selected = zoomed) { onZoomToggle(); onClose() } }
                             item { TvMenuRow("Loop", selected = state.loop) { container.player.setLoop(!state.loop); onClose() } }
+                            if (state.details?.isLive != true && state.current?.isLive != true) item {
+                                val abSubtitle = when {
+                                    state.repeatA != null && state.repeatB != null -> "${Format.position(state.repeatA!!)} – ${Format.position(state.repeatB!!)}"
+                                    state.repeatA != null -> "A: ${Format.position(state.repeatA!!)}"
+                                    else -> "Off"
+                                }
+                                TvMenuRow("A-B repeat", selected = state.repeatA != null || state.repeatB != null, subtitle = abSubtitle) { onNavigate(TvMenu.AbRepeat) }
+                            }
                             if (state.details?.isLive != true) item {
                                 TvMenuRow("Audio only", selected = state.audioOnly) { container.player.setAudioOnly(!state.audioOnly); onClose() }
                             }
@@ -1271,6 +1333,31 @@ private fun TvMenuPanel(
                                 TvMenuRow("$m minutes", selected = false) { container.player.setSleepTimer(m); onClose() }
                             }
                             item { TvMenuRow("End of video", selected = state.sleepAtEnd) { container.player.setSleepTimer(-1); onClose() } }
+                        }
+                        TvMenu.AbRepeat -> {
+                            item {
+                                TvMenuRow("Set A (current)", selected = state.repeatA != null, first = firstFocus, subtitle = state.repeatA?.let { Format.position(it) }) {
+                                    container.player.setRepeatA()
+                                    onToast("A-B repeat: A set")
+                                    onClose()
+                                }
+                            }
+                            item {
+                                TvMenuRow("Set B (current)", selected = state.repeatB != null, subtitle = state.repeatB?.let { Format.position(it) }) {
+                                    container.player.setRepeatB()
+                                    onToast("A-B repeat: B set")
+                                    onClose()
+                                }
+                            }
+                            if (state.repeatA != null || state.repeatB != null) {
+                                item {
+                                    TvMenuRow("Clear A-B repeat", selected = false) {
+                                        container.player.clearAbRepeat()
+                                        onToast("A-B repeat cleared")
+                                        onClose()
+                                    }
+                                }
+                            }
                         }
                         TvMenu.Quality -> {
                             item {
@@ -1307,9 +1394,34 @@ private fun TvMenuPanel(
                                     container.player.selectCaption(null); onClose()
                                 }
                             }
-                            items(state.captions, key = { it.id }) { c ->
+                            if (!state.offline && (state.details?.captions?.isNotEmpty() == true || state.captions.isNotEmpty())) {
+                                item {
+                                    TvMenuRow(
+                                        "Auto-translate",
+                                        selected = state.captionTranslate.isNotBlank(),
+                                        subtitle = state.captionTranslate.takeIf { it.isNotBlank() }?.let(::translateLangName) ?: "Off",
+                                    ) { onNavigate(TvMenu.CaptionTranslate) }
+                                }
+                            }
+                            items(state.captions.filter { !it.isTranslated }, key = { it.id }) { c ->
                                 TvMenuRow(c.label + c.language?.let { " ($it)" }.orEmpty(), selected = state.selectedCaption == c.id) {
                                     container.player.selectCaption(c.id); onClose()
+                                }
+                            }
+                        }
+                        TvMenu.CaptionTranslate -> {
+                            item {
+                                TvMenuRow("Off", selected = state.captionTranslate.isBlank(), first = firstFocus) {
+                                    container.player.selectCaptionTranslate("")
+                                    onToast("Auto-translate: Off")
+                                    onClose()
+                                }
+                            }
+                            items(orderedTranslateLangs(), key = { it.code }) { lang ->
+                                TvMenuRow(lang.name, selected = state.captionTranslate == lang.code, subtitle = lang.code) {
+                                    container.player.selectCaptionTranslate(lang.code)
+                                    onToast("Auto-translate: ${lang.name}")
+                                    onClose()
                                 }
                             }
                         }
@@ -1626,6 +1738,55 @@ fun TvActionPill(
             Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         }
         Text(label, fontSize = fontSz, fontWeight = FontWeight.Medium, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+private fun TvLiveEdgePill(
+    container: AppContainer,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val progress by container.player.progress.collectAsState()
+    var focused by remember { mutableStateOf(false) }
+    val playerZone = LocalTvPlayerZone.current
+    val behindLive = progress.behindLive
+    val bg = when {
+        focused -> StreamTubeTheme.extra.brand
+        behindLive -> Color.White.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val fg = if (focused) StreamTubeTheme.extra.onBrand else Color.White
+    val dotColor = when {
+        focused -> StreamTubeTheme.extra.onBrand
+        behindLive -> Color.White.copy(alpha = 0.65f)
+        else -> StreamTubeTheme.extra.live
+    }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = RoundedCornerShape(20.dp),
+            )
+            .onFocusChanged {
+                val now = it.isFocused || it.hasFocus
+                focused = now
+                if (now) playerZone("transport")
+            }
+            .tvActivateOnCenter(onClick)
+            .focusable()
+            .focusProperties { canFocus = false }
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = if (behindLive) "Jump to live" else "Live" }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        Text("LIVE", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
     }
 }
 

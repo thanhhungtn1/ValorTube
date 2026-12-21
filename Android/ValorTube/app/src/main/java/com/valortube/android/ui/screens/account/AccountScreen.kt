@@ -84,6 +84,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     val web by c.account.web.collectAsState()
     val tv by c.account.tv.collectAsState()
+    val webExpired by c.account.webExpired.collectAsState()
     var code by remember { mutableStateOf<DeviceCode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -112,7 +113,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                         }, onRestart = { code = null; startCode() })
                     }
                     1 -> SignedIn(
-                        web, tv,
+                        web, tv, webExpired,
                         onWebSignIn = onWebSignIn, onCode = ::startCode, busy = busy,
                         onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast("Not signed in") } },
                         onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast("Google session removed") } },
@@ -260,7 +261,7 @@ private fun copy(context: Context, text: String) {
 
 @Composable
 private fun SignedIn(
-    web: AccountInfo?, tv: AccountInfo?, onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean,
+    web: AccountInfo?, tv: AccountInfo?, webExpired: Boolean, onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean,
     onImport: () -> Unit, onDisconnectWeb: () -> Unit, onSignOutTv: () -> Unit, onSignOutAll: () -> Unit,
 ) {
     val main = web ?: tv ?: return
@@ -276,8 +277,14 @@ private fun SignedIn(
         Spacer(Modifier.height(20.dp))
         SessionRow(
             Icons.Outlined.Language, "Google session",
-            if (web != null) "Connected · signed-in playback, history, Watch later and comments" else "Needed to comment and reply",
-            action = if (web != null) "Remove" else "Sign in", onAction = if (web != null) onDisconnectWeb else onWebSignIn,
+            when {
+                web != null && webExpired -> "Session expired · YouTube no longer accepts this sign-in. Sign in again."
+                web != null -> "Connected · signed-in playback, history, Watch later and comments"
+                else -> "Needed to comment and reply"
+            },
+            action = if (web != null && !webExpired) "Remove" else "Sign in",
+            warning = web != null && webExpired,
+            onAction = if (web != null && !webExpired) onDisconnectWeb else onWebSignIn,
         )
         SessionRow(
             Icons.Outlined.Tv, "TV sign-in",
@@ -296,12 +303,19 @@ private fun SignedIn(
 }
 
 @Composable
-private fun SessionRow(icon: ImageVector, title: String, summary: String, action: String, onAction: () -> Unit) {
+private fun SessionRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    action: String,
+    warning: Boolean = false,
+    onAction: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, null, Modifier.size(24.dp), tint = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         TextButton(onClick = onAction) { Text(action) }
     }

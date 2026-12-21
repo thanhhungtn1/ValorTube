@@ -16,6 +16,7 @@ object DashManifest {
         video: List<MediaStream>,
         audio: List<MediaStream>,
         captions: List<CaptionTrack>,
+        translateLang: String = "",
     ): String {
         val sb = StringBuilder(4096)
         val dur = if (durationSec > 0) "PT${durationSec}S" else "PT0S"
@@ -67,6 +68,16 @@ object DashManifest {
             sb.append("<Label>${esc(captionLabel(c))}</Label>")
             sb.append("""<Representation id="t${setId}" bandwidth="256"><BaseURL>${esc(c.url)}</BaseURL></Representation>""")
             sb.append("</AdaptationSet>")
+        }
+        if (translateLang.isNotBlank()) {
+            translatedCaption(captions, translateLang)?.let { translated ->
+                val url = ensureVttFormat(translated.url)
+                sb.append("""<AdaptationSet id="${setId++}" contentType="text" mimeType="text/vtt" lang="${esc(translated.language)}">""")
+                sb.append("""<Role schemeIdUri="urn:mpeg:dash:role:2011" value="subtitle"/>""")
+                sb.append("<Label>${esc(translated.label)}</Label>")
+                sb.append("""<Representation id="$AUTO_TRANSLATE_TRACK_ID" bandwidth="1000"><BaseURL>${esc(url)}</BaseURL></Representation>""")
+                sb.append("</AdaptationSet>")
+            }
         }
 
         sb.append("</Period></MPD>")

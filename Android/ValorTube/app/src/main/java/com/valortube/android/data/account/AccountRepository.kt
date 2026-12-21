@@ -73,6 +73,10 @@ class AccountRepository(private val store: SecureStore) {
     /** The browser session's account, or null when not connected. */
     val web: StateFlow<AccountInfo?> = _web.asStateFlow()
 
+    private val _webExpired = MutableStateFlow(false)
+    /** True once YouTube refuses the stored browser session until the user signs in again. */
+    val webExpired: StateFlow<Boolean> = _webExpired.asStateFlow()
+
     val signedIn: Boolean get() = _tv.value != null || _web.value != null
 
     /** The account to show: the browser session's, else the TV sign-in's. */
@@ -184,6 +188,14 @@ class AccountRepository(private val store: SecureStore) {
 
     fun webAuth(): InnerTubeAuth.Cookies? = stored.web?.let { InnerTubeAuth.Cookies(it.cookies, it.pageId) }
 
+    /** Marks the stored browser session expired if [auth] matches it (or when [auth] is null). */
+    fun markWebExpired(auth: InnerTubeAuth.Cookies? = null) {
+        val current = stored.web ?: return
+        if (auth == null || auth.cookies == current.cookies) {
+            _webExpired.value = true
+        }
+    }
+
     /** Checks a set of youtube.com cookies belongs to a signed-in account, then keeps them. */
     suspend fun connectWeb(cookies: Map<String, String>, pageId: String?): AccountInfo {
         require(hasLogin(cookies)) { "These cookies aren't from a signed-in YouTube session." }
@@ -195,11 +207,17 @@ class AccountRepository(private val store: SecureStore) {
             handle = J.optText(header["channelHandle"]),
             avatar = J.bestThumb(header["accountPhoto"]),
         )
-        lock.withLock { save(stored.copy(web = WebSession(cookies, pageId, account))) }
+        lock.withLock {
+            save(stored.copy(web = WebSession(cookies, pageId, account)))
+            _webExpired.value = false
+        }
         return account
     }
 
-    suspend fun disconnectWeb() = lock.withLock { save(stored.copy(web = null)) }
+    suspend fun disconnectWeb() = lock.withLock {
+        save(stored.copy(web = null))
+        _webExpired.value = false
+    }
 
     // ─────────────── account actions ───────────────
 
@@ -274,17 +292,29 @@ class AccountRepository(private val store: SecureStore) {
      * re-browse YouTube just because a video was watched.
      */
     suspend fun homeFeed(continuation: String? = null): ItemPage? {
-        val (client, auth) = historyReader() ?: return null
-        val reader = when (auth) {
-            is InnerTubeAuth.Cookies -> "web:${stored.web?.account?.name.orEmpty()}"
-            is InnerTubeAuth.Bearer -> "tv:${stored.tv?.account?.name.orEmpty()}"
+        fun cacheKey(a: InnerTubeAuth): String {
+            val reader = when (a) {
+                is InnerTubeAuth.Cookies -> "web:${stored.web?.account?.name.orEmpty()}"
+                is InnerTubeAuth.Bearer -> "tv:${stored.tv?.account?.name.orEmpty()}"
+            }
+            return "$reader|${InnerTube.language}|${InnerTube.region}|${continuation.orEmpty()}"
         }
-        val key = "$reader|${InnerTube.language}|${InnerTube.region}|${continuation.orEmpty()}"
+        var (client, auth) = historyReader() ?: return null
+        var key = cacheKey(auth)
         val now = now()
         synchronized(homeFeedCacheLock) {
             homeFeedCache[key]?.takeIf { now - it.first < HOME_FEED_CACHE_TTL_MS }?.let { return it.second }
         }
-        val r = InnerTube.call("browse", client, auth) { if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch") }
+        var r = InnerTube.call("browse", client, auth) { if (continuation != null) put("continuation", continuation) else put("browseId", "FEwhat_to_watch") }
+        if (client == InnerTube.Client.WEB && InnerTube.isLoggedOut(r)) {
+            markWebExpired(auth as? InnerTubeAuth.Cookies)
+            val tv = tvAuth() ?: return null
+            if (continuation != null) return null
+            client = InnerTube.Client.TV
+            auth = tv
+            key = cacheKey(auth)
+            r = InnerTube.call("browse", client, auth) { put("browseId", "FEwhat_to_watch") }
+        }
         val page = Items.collect(r)
         val result = ItemPage(page.items.filter { it is VideoItem && (it.isShort || it.channelName.isNotEmpty()) }, page.continuation)
         synchronized(homeFeedCacheLock) {
@@ -296,6 +326,21 @@ class AccountRepository(private val store: SecureStore) {
 
     private val homeFeedCacheLock = Any()
     private val homeFeedCache = LinkedHashMap<String, Pair<Long, ItemPage>>()
+
+    /** Sends a menu feedback action (such as Not interested) to YouTube. */
+    suspend fun sendFeedback(token: String) {
+        val (client, auth) = historyReader() ?: throw IOException("Not signed in")
+        val r = InnerTube.call("feedback", client, auth) {
+            putJsonArray("feedbackTokens") { add(token) }
+        }
+        if (client == InnerTube.Client.WEB && InnerTube.isLoggedOut(r)) {
+            markWebExpired(auth as? InnerTubeAuth.Cookies)
+            throw IOException("YouTube refused the Google session. Sign in again.")
+        }
+        if (J.bool(J.at(r, "/feedbackResponses/0/isProcessed")) == false) {
+            throw IOException("YouTube didn't accept the feedback")
+        }
+    }
 
     /** History is read from the browser session when there is one (what youtube.com shows), else the TV sign-in. */
     private suspend fun historyReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
@@ -329,7 +374,8 @@ class AccountRepository(private val store: SecureStore) {
             val r = InnerTube.call("browse", client, auth) {
                 if (token != null) put("continuation", token) else put("browseId", "FEhistory")
             }
-            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && InnerTube.isLoggedOut(r)) {
+                markWebExpired(auth as? InnerTubeAuth.Cookies)
                 throw IOException("YouTube refused the Google session. Sign in again.")
             }
             val page = Items.collect(r)
@@ -341,22 +387,35 @@ class AccountRepository(private val store: SecureStore) {
     }
 
     /**
+     * One page of the account's Watch later playlist (`VLWL`), most recent first.
+     */
+    suspend fun watchLaterPage(continuation: String? = null): ItemPage {
+        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val r = InnerTube.call("browse", client, auth) {
+            if (continuation != null) put("continuation", continuation) else put("browseId", "VLWL")
+        }
+        if (continuation == null && client == InnerTube.Client.WEB && InnerTube.isLoggedOut(r)) {
+            markWebExpired(auth as? InnerTubeAuth.Cookies)
+            throw IOException("YouTube refused the Google session. Sign in again.")
+        }
+        val page = Items.collect(r)
+        return ItemPage(
+            items = page.items.filter { it is VideoItem && it.id.isNotBlank() },
+            continuation = page.continuation?.takeIf { it != continuation },
+        )
+    }
+
+    /**
      * The account's Watch later playlist, most recent first. YouTube keeps it
      * as playlist `WL`, readable through the TV client or the browser session.
      */
     suspend fun watchLater(limit: Int = 200): List<VideoItem> {
-        val (client, auth) = reader() ?: return emptyList()
+        if (!signedIn) return emptyList()
         val out = LinkedHashMap<String, VideoItem>()
         var cont: String? = null
         for (pageIdx in 0 until 6) {
             val token = cont
-            val r = InnerTube.call("browse", client, auth) {
-                if (token != null) put("continuation", token) else put("browseId", "VLWL")
-            }
-            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
-                throw IOException("YouTube refused the Google session. Sign in again.")
-            }
-            val page = Items.collect(r)
+            val page = watchLaterPage(token)
             for (item in page.items) if (item is VideoItem && item.id.isNotBlank()) out.putIfAbsent(item.id, item)
             cont = page.continuation?.takeIf { it != token }
             if (cont == null || out.size >= limit) break

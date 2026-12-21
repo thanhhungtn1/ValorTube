@@ -86,6 +86,7 @@ class AppContainer(val context: Context) {
         }
         // Rust core (stream resolution + SponsorBlock); best-effort, the
         // Kotlin/NewPipe paths stay as fallbacks when it is unavailable.
+        com.valortube.android.data.innertube.InnerTube.onWebSessionRefused = { auth -> account.markWebExpired(auth) }
         RustCore.tvTokenProvider = { account.tvAuth()?.token }
         // The Google sign-in is the cookies the in-app browser got; signed-in
         // playback (Made for Kids, age-restricted) needs them in the core too.

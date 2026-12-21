@@ -240,7 +240,7 @@ fun VideoRow(
 
 /** Vertical Shorts card for shelves and the Shorts tab of a channel. */
 @Composable
-fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modifier) {
+fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modifier, fromHistory: Boolean = false) {
     val actions = LocalActions.current
     val s = LocalSettings.current
     val branding = rememberBranding(video)
@@ -248,7 +248,7 @@ fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modi
         modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(StreamTubeTheme.extra.skeleton)
             .combinedClickable(
                 onClick = { if (s.shortsInRegularPlayer) actions.playVideo(video) else actions.openShort(video, list) },
-                onLongClick = { actions.showVideoMenu(video) },
+                onLongClick = { actions.showVideoMenu(video, fromHistory = fromHistory) },
             )
     ) {
         AsyncImage(

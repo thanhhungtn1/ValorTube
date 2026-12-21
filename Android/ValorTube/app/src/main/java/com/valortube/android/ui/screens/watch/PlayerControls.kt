@@ -515,7 +515,22 @@ private fun PlayerControlsBottomBar(
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 val live = state.current?.isLive == true
                 if (live) {
-                    Box(Modifier.clip(RoundedCornerShape(4.dp)).background(StreamTubeTheme.extra.live).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (progress.behindLive) ControlBg else Color.Black.copy(alpha = 0.45f))
+                            .clickable { manager.seekToLiveEdge() }
+                            .semantics { contentDescription = if (progress.behindLive) "Jump to live" else "Live" }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (progress.behindLive) Color.White.copy(alpha = 0.65f) else StreamTubeTheme.extra.live),
+                        )
                         Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
@@ -549,6 +564,7 @@ private fun PlayerControlsBottomBar(
                 segments = if (settings.sbEnabled) state.segments else emptyList(),
                 chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
                 showThumb = true, scrubMs = scrubMs,
+                repeatA = state.repeatA, repeatB = state.repeatB,
                 onScrub = onScrub, onSeek = { manager.seekTo(it) },
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
@@ -575,6 +591,7 @@ private fun PlayerSeekbarHost(
         segments = if (settings.sbEnabled) state.segments else emptyList(),
         chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
         showThumb = showThumb, scrubMs = scrubMs,
+        repeatA = state.repeatA, repeatB = state.repeatB,
         onScrub = onScrub, onSeek = { manager.seekTo(it) },
         modifier = modifier,
     )

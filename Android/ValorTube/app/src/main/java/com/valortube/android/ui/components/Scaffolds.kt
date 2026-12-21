@@ -1,5 +1,6 @@
 package com.valortube.android.ui.components
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -176,7 +177,7 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Search, contentDescription = "Search", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.action_search), Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Search videos, channels",
@@ -204,7 +205,7 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
             } else {
                 Icon(
                     if (account != null) Icons.Outlined.Person else Icons.Outlined.Settings,
-                    contentDescription = if (account != null) "Account" else "Settings",
+                    contentDescription = if (account != null) "Account" else stringResource(R.string.action_settings),
                     Modifier.size(20.dp),
                 )
             }
@@ -225,7 +226,7 @@ fun BackTopBar(title: String, subtitle: String? = null, actions: @Composable Row
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (formFactor == FormFactor.Phone) {
-            IconButton(onClick = { app.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            IconButton(onClick = { app.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
         }
         Column(Modifier.weight(1f).padding(start = if (formFactor == FormFactor.Phone) 4.dp else 16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

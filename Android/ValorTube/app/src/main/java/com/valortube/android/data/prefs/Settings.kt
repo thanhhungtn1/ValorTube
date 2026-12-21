@@ -115,6 +115,7 @@ data class AppSettings(
     val forceOriginalAudio: Boolean = true,
     val captionsByDefault: Boolean = false,
     val captionLanguage: String = "",
+    val captionTranslate: String = "",
     val captionScale: Float = 1f,
     val captionBackground: Boolean = true,
     val seekbarThumbnails: Boolean = true,
@@ -218,6 +219,7 @@ object K {
     val forceOriginalAudio = booleanPreferencesKey("force_original_audio")
     val captionsByDefault = booleanPreferencesKey("captions_default")
     val captionLanguage = stringPreferencesKey("caption_language")
+    val captionTranslate = stringPreferencesKey("caption_translate")
     val captionScale = floatPreferencesKey("caption_scale")
     val captionBackground = booleanPreferencesKey("caption_background")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
@@ -325,6 +327,7 @@ fun Preferences.toSettings(): AppSettings {
         forceOriginalAudio = this[K.forceOriginalAudio] ?: d.forceOriginalAudio,
         captionsByDefault = this[K.captionsByDefault] ?: d.captionsByDefault,
         captionLanguage = this[K.captionLanguage] ?: d.captionLanguage,
+        captionTranslate = this[K.captionTranslate] ?: d.captionTranslate,
         captionScale = this[K.captionScale] ?: d.captionScale,
         captionBackground = this[K.captionBackground] ?: d.captionBackground,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,

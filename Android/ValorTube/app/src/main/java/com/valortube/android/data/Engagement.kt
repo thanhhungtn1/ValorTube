@@ -55,4 +55,16 @@ class Engagement(private val c: AppContainer) {
             "$done on this device, but YouTube didn't update: ${describe(e)}"
         }
     }
+
+    /**
+     * Hides [video] locally and sends YouTube its session-scoped NOT_INTERESTED
+     * feedback token when signed in. Returns true when YouTube accepted the signal.
+     */
+    suspend fun markNotInterested(video: VideoItem): Boolean {
+        val id = video.id
+        c.settings.edit { it[K.notInterested] = (it[K.notInterested] ?: emptySet()) + id }
+        val token = video.feedbackToken
+        if (!c.account.signedIn || token.isNullOrBlank()) return false
+        return runCatching { c.account.sendFeedback(token) }.isSuccess
+    }
 }

@@ -243,7 +243,7 @@ internal object Tracking {
         // youtube.com's own player request: cookies + SAPISIDHASH via InnerTube.
         is Auth.Web -> {
             val sts = webSts()
-            InnerTube.call(
+            val r = InnerTube.call(
                 "player",
                 InnerTube.Client.WEB,
                 InnerTubeAuth.Cookies(auth.cookies, auth.pageId),
@@ -255,6 +255,9 @@ internal object Tracking {
                     }
                 }
             }
+            // Expired cookies still get a player response, with no account behind it (#519).
+            if (InnerTube.isLoggedOut(r)) throw IOException("YouTube refused the browser session")
+            r
         }
     }
 

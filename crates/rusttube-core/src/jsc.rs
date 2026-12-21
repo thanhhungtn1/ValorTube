@@ -196,11 +196,14 @@ fn clear_preprocessed(player_id: &str) {
     let _ = std::fs::remove_file(preprocessed_path(player_id));
 }
 
-fn invoke_solver(scripts: &Scripts, data: &Value) -> Result<Value> {
+/// Builds the self-contained solver script handed to Node or the embedded
+/// Android JS engine. Unwraps `lib.lib` when present, shims `require(...)`,
+/// and accepts either a callable `jsc` or `{ default: fn }`.
+fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
     // Provide structuredClone / console / require shims when lib/core are
     // concatenated into one global script; evaluate ends with `__jsc_out;`
     // so embedded engines return the JSON string directly.
-    let program = format!(
+    Ok(format!(
         r#"if (typeof globalThis.structuredClone !== "function") {{
   globalThis.structuredClone = function(v, seen) {{
     if (v === null || typeof v !== "object") return v;
@@ -225,16 +228,21 @@ if (typeof globalThis.console === "undefined") {{
   globalThis.console = {{ log: function(){{}}, warn: function(){{}}, error: function(){{}}, info: function(){{}}, debug: function(){{}} }};
 }}
 {}
-Object.assign(globalThis, lib);
-var require = function(m) {{ return (lib && lib[m]) || globalThis[m]; }};
+var _mods = (typeof lib !== "undefined" && lib && lib.lib) ? lib.lib : lib;
+Object.assign(globalThis, _mods);
+var require = function(m) {{ return (_mods && _mods[m]) || (typeof lib !== "undefined" && lib && lib[m]) || globalThis[m]; }};
 globalThis.require = require;
 {}
 var __jsc_out = JSON.stringify((typeof jsc === "function" ? jsc : jsc.default)({}));
 __jsc_out;"#,
-        scripts.0,
-        scripts.1,
+        lib,
+        core,
         serde_json::to_string(data)?
-    );
+    ))
+}
+
+fn invoke_solver(scripts: &Scripts, data: &Value) -> Result<Value> {
+    let program = solver_program(&scripts.0, &scripts.1, data)?;
     let raw = run_js(&program)?;
     let v: Value = serde_json::from_str(raw.trim()).context("solver output is not JSON")?;
     if v.get("type").and_then(Value::as_str) == Some("error") {
@@ -440,5 +448,35 @@ mod tests {
             Some(20780)
         );
         assert_eq!(signature_timestamp("no sts"), None);
+    }
+
+    #[test]
+    fn solver_program_unwraps_lib_lib_and_default_export() {
+        let nested_lib = "var lib = { lib: { meriyah: { parse: function(v) { return 'parsed:' + v; } }, astring: {} } };";
+        let default_core = "var jsc = (function() { var parser = require('meriyah'); return { default: function(data) { return { type: 'result', data: parser.parse(data.x) }; } }; })();";
+        let program = solver_program(nested_lib, default_core, &serde_json::json!({ "x": 1 })).unwrap();
+        assert!(program.contains("lib.lib"));
+        assert!(program.contains("globalThis.require = require"));
+        assert!(program.contains("jsc.default"));
+        if std::process::Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            let out = run_host_node(&program).unwrap();
+            let v: Value = serde_json::from_str(out.trim()).unwrap();
+            assert_eq!(v["type"], "result");
+            assert_eq!(v["data"], "parsed:1");
+        }
+    }
+
+    #[test]
+    fn solver_program_keeps_flat_lib_and_function_export() {
+        let flat_lib = "var lib = { meriyah: { parse: function(v) { return 'old:' + v; } }, astring: {} };";
+        let fn_core = "var jsc = function(data) { return { type: 'result', data: require('meriyah').parse(data.x) }; };";
+        let program = solver_program(flat_lib, fn_core, &serde_json::json!({ "x": 1 })).unwrap();
+        assert!(program.contains("Object.assign(globalThis, _mods)"));
+        if std::process::Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            let out = run_host_node(&program).unwrap();
+            let v: Value = serde_json::from_str(out.trim()).unwrap();
+            assert_eq!(v["type"], "result");
+            assert_eq!(v["data"], "old:1");
+        }
     }
 }

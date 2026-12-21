@@ -26,6 +26,7 @@ data class VideoItem(
     val isUpcoming: Boolean = false,
     val isShort: Boolean = false,
     val verified: Boolean = false,
+    @kotlinx.serialization.Transient val feedbackToken: String? = null,
 ) : ContentItem {
     override val key: String get() = "v:$id"
     val url: String get() = "https://www.youtube.com/watch?v=$id"
