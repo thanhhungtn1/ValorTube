@@ -94,35 +94,34 @@ class AndroidUpdateInstaller(private val context: Context) : UpdateInstaller {
     }
 
     @Suppress("DEPRECATION")
-    private fun readArchivePackageInfo(pm: PackageManager, file: File): PackageInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    internal fun readArchivePackageInfo(pm: PackageManager, file: File): PackageInfo? {
+        val flags = signatureQueryFlags()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getPackageArchiveInfo(
                 file.absolutePath,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                PackageManager.PackageInfoFlags.of(flags.toLong()),
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
         } else {
-            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNATURES)
+            pm.getPackageArchiveInfo(file.absolutePath, flags)
         }
+    }
 
     @Suppress("DEPRECATION")
-    private fun readInstalledPackageInfo(pm: PackageManager): PackageInfo? = runCatching {
+    internal fun readInstalledPackageInfo(pm: PackageManager): PackageInfo? = runCatching {
+        val flags = signatureQueryFlags()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getPackageInfo(
                 context.packageName,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                PackageManager.PackageInfoFlags.of(flags.toLong()),
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         } else {
-            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            pm.getPackageInfo(context.packageName, flags)
         }
     }.getOrNull()
 
     @Suppress("DEPRECATION")
-    private fun extractSignerDigests(info: PackageInfo): Set<String> {
-        val signatures: Array<out Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    internal fun extractSignerDigests(info: PackageInfo): Set<String> {
+        val fromSigningInfo: Array<out Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo
             if (signingInfo != null) {
                 if (signingInfo.hasMultipleSigners()) {
@@ -130,17 +129,36 @@ class AndroidUpdateInstaller(private val context: Context) : UpdateInstaller {
                 } else {
                     signingInfo.apkContentsSigners?.takeIf { it.isNotEmpty() }
                         ?: signingInfo.signingCertificateHistory
-                } ?: emptyArray()
+                }
             } else {
-                emptyArray()
+                null
             }
         } else {
-            info.signatures ?: emptyArray()
+            null
         }
+        val signatures: Array<out Signature> = fromSigningInfo?.takeIf { it.isNotEmpty() }
+            ?: info.signatures
+            ?: emptyArray()
         val md = MessageDigest.getInstance("SHA-256")
         return signatures.mapTo(mutableSetOf()) { sig ->
             md.reset()
             md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
         }
+    }
+
+    companion object {
+        /**
+         * On Android 9–13 (API 28–33), PackageManager.getPackageArchiveInfo() only runs
+         * PackageParser.collectCertificates() when legacy GET_SIGNATURES is also set
+         * (AOSP #159537841, #243324820). Combining both flags avoids a null signingInfo
+         * while preserving SigningInfo support on modern Android.
+         */
+        @Suppress("DEPRECATION")
+        internal fun signatureQueryFlags(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+            if (sdkInt >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
     }
 }
