@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -101,6 +102,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import androidx.compose.ui.res.stringResource
+import com.valortube.android.R
+import com.valortube.android.ui.components.ThickDivider
 
 /** One Home chip and where its videos come from. */
 sealed class HomeTab(val label: String) {
@@ -499,7 +503,7 @@ private fun HomeHero(video: VideoItem, queue: List<VideoItem>, progress: Float) 
     val resume = progress in 0.02f..0.95f
     val meta = listOfNotNull(
         video.channelName.ifBlank { null },
-        if (settings.hideViewCounts) null else if (video.isLive) Format.watching(video.viewCount) else Format.views(video.viewCount),
+        if (settings.hideViewCounts) null else if (video.isLive) Format.watching(LocalResources.current, video.viewCount) else Format.views(LocalResources.current, video.viewCount),
     ).joinToString("  ·  ")
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)

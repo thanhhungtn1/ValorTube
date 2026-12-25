@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -61,13 +60,15 @@ import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.components.Avatar
 import com.valortube.android.ui.components.ChipRow
 import com.valortube.android.ui.theme.StreamTubeTheme
+import com.valortube.android.ui.FocusSurface
 import kotlinx.coroutines.launch
+import androidx.compose.material3.Surface
 
 /** The watch page's entry to a live stream's chat: the newest message. */
 @Composable
 fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
     val st by ctrl.state.collectAsState()
-    Surface(
+    FocusSurface(
         onClick = onClick, shape = RoundedCornerShape(12.dp), color = StreamTubeTheme.extra.chip,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {

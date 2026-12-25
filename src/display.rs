@@ -59,9 +59,13 @@ pub fn choose() {
         if DRAWN.load(Ordering::Relaxed) {
             return;
         }
-        eprintln!("RustTube: the Wayland window didn't appear; restarting on X11 (Settings → Backend & network → Display server)");
+        eprintln!(
+            "RustTube: the Wayland window didn't appear; restarting on X11 (Settings → Backend & network → Display server)"
+        );
         crate::store::update_settings(|s| s.display_server = "x11".into());
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
         let started = std::process::Command::new(exe)
             .args(std::env::args_os().skip(1))
             .env_remove("WAYLAND_DISPLAY")
@@ -79,5 +83,6 @@ pub fn choose() {}
 /// ChromeOS runs Linux apps in a container that has this folder.
 #[cfg(target_os = "linux")]
 fn in_chromeos() -> bool {
-    std::path::Path::new("/opt/google/cros-containers").is_dir() || std::env::var_os("SOMMELIER_VERSION").is_some()
+    std::path::Path::new("/opt/google/cros-containers").is_dir()
+        || std::env::var_os("SOMMELIER_VERSION").is_some()
 }

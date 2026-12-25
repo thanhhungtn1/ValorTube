@@ -47,7 +47,9 @@ pub fn player() -> Result<Arc<Player>> {
     let player = match known {
         Some(p) => p,
         None => {
-            let js = http::get_text(&format!("https://www.youtube.com/s/player/{id}/tv-player-ias.vflset/tv-player-ias.js"))?;
+            let js = http::get_text(&format!(
+                "https://www.youtube.com/s/player/{id}/tv-player-ias.vflset/tv-player-ias.js"
+            ))?;
             let sts = signature_timestamp(&js);
             Arc::new(Player { id, js, sts })
         }
@@ -58,15 +60,25 @@ pub fn player() -> Result<Arc<Player>> {
 
 /// `.../s/player/<id>/...` from the iframe API script (slashes are escaped there).
 fn player_id(api: &str) -> Option<String> {
-    let i = api.find("player\\/").map(|i| i + 8).or_else(|| api.find("player/").map(|i| i + 7))?;
-    let id: String = api[i..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    let i = api
+        .find("player\\/")
+        .map(|i| i + 8)
+        .or_else(|| api.find("player/").map(|i| i + 7))?;
+    let id: String = api[i..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect();
     (id.len() == 8).then_some(id)
 }
 
 fn signature_timestamp(js: &str) -> Option<u64> {
     let i = js.find("signatureTimestamp")? + "signatureTimestamp".len();
     let rest = js[i..].trim_start_matches([':', '=']);
-    rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+    rest.chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,7 +107,11 @@ impl Runtime {
     }
 
     fn embedded() -> Runtime {
-        Runtime { kind: Kind::Embedded, path: PathBuf::new(), version: (0, 0, 0) }
+        Runtime {
+            kind: Kind::Embedded,
+            path: PathBuf::new(),
+            version: (0, 0, 0),
+        }
     }
 }
 
@@ -143,11 +159,24 @@ fn extra_dirs() -> Vec<PathBuf> {
         }
         if let Some(h) = &home {
             dirs.push(h.join(".deno").join("bin"));
-            dirs.push(h.join("AppData").join("Local").join("Programs").join("nodejs"));
+            dirs.push(
+                h.join("AppData")
+                    .join("Local")
+                    .join("Programs")
+                    .join("nodejs"),
+            );
             dirs.push(h.join("scoop").join("shims"));
         }
     } else {
-        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/snap/bin"].map(PathBuf::from));
+        dirs.extend(
+            [
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin",
+                "/snap/bin",
+            ]
+            .map(PathBuf::from),
+        );
         if let Some(h) = &home {
             dirs.push(h.join(".deno").join("bin"));
             dirs.push(h.join(".volta").join("bin"));
@@ -165,10 +194,15 @@ fn extra_dirs() -> Vec<PathBuf> {
 }
 
 fn find_runtime() -> Option<Runtime> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
     dirs.extend(extra_dirs());
     let mut best: Option<Runtime> = None;
-    for (kind, exe, min) in [(Kind::Deno, "deno", (2, 3, 0)), (Kind::Node, "node", (22, 0, 0))] {
+    for (kind, exe, min) in [
+        (Kind::Deno, "deno", (2, 3, 0)),
+        (Kind::Node, "node", (22, 0, 0)),
+    ] {
         for dir in &dirs {
             let mut path = dir.join(exe);
             if cfg!(windows) {
@@ -177,13 +211,22 @@ fn find_runtime() -> Option<Runtime> {
             if !path.is_file() {
                 continue;
             }
-            let Some(version) = probe_version(&path) else { continue };
+            let Some(version) = probe_version(&path) else {
+                continue;
+            };
             if version < min {
                 continue;
             }
-            let r = Runtime { kind, path, version };
+            let r = Runtime {
+                kind,
+                path,
+                version,
+            };
             // Deno is preferred: it needs no permission flags and starts faster
-            if best.as_ref().is_none_or(|b| b.kind == Kind::Node && kind == Kind::Deno) {
+            if best
+                .as_ref()
+                .is_none_or(|b| b.kind == Kind::Node && kind == Kind::Deno)
+            {
                 best = Some(r);
             }
             break;
@@ -202,13 +245,14 @@ fn probe_version(path: &std::path::Path) -> Option<(u64, u64, u64)> {
 
 /// The first `a.b.c` in text such as `deno 2.9.8 (stable, ...)` or `v24.20.0`.
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    text.split(|c: char| c.is_whitespace() || c == 'v' || c == '(' || c == ')').find_map(|tok| {
-        let mut it = tok.split('.').map(|p| p.parse::<u64>().ok());
-        match (it.next(), it.next(), it.next()) {
-            (Some(Some(a)), Some(Some(b)), Some(Some(c))) => Some((a, b, c)),
-            _ => None,
-        }
-    })
+    text.split(|c: char| c.is_whitespace() || c == 'v' || c == '(' || c == ')')
+        .find_map(|tok| {
+            let mut it = tok.split('.').map(|p| p.parse::<u64>().ok());
+            match (it.next(), it.next(), it.next()) {
+                (Some(Some(a)), Some(Some(b)), Some(Some(c))) => Some((a, b, c)),
+                _ => None,
+            }
+        })
 }
 
 /// The solver's lib and core scripts.
@@ -245,7 +289,9 @@ fn scripts() -> Result<Scripts> {
                 Ok(code)
             }
             Ok(_) => Err(anyhow!("unexpected content for {name}")),
-            Err(e) => std::fs::read_to_string(&path).map_err(|_| e).context(format!("downloading {name}")),
+            Err(e) => std::fs::read_to_string(&path)
+                .map_err(|_| e)
+                .context(format!("downloading {name}")),
         }
     };
     let s = Arc::new((load(LIB_SCRIPT)?, load(CORE_SCRIPT)?));
@@ -265,6 +311,47 @@ type SolvedCache = Mutex<HashMap<(String, bool, String), String>>;
 fn solved_cache() -> &'static SolvedCache {
     static C: OnceLock<SolvedCache> = OnceLock::new();
     C.get_or_init(Default::default)
+}
+
+/// The built-in QuickJS has no `structuredClone`, which the solver copies syntax trees with.
+const STRUCTURED_CLONE: &str = r#"
+if (typeof structuredClone === 'undefined') {
+  globalThis.structuredClone = (root) => {
+    const seen = new Map();
+    const copy = (v) => {
+      if (typeof v === 'function' || typeof v === 'symbol') throw new TypeError('value could not be cloned');
+      if (v === null || typeof v !== 'object') return v;
+      if (seen.has(v)) return seen.get(v);
+      if (v instanceof RegExp) return new RegExp(v.source, v.flags);
+      if (v instanceof Date) return new Date(v.getTime());
+      let out;
+      if (v instanceof Map) { seen.set(v, out = new Map()); v.forEach((x, k) => out.set(copy(k), copy(x))); return out; }
+      if (v instanceof Set) { seen.set(v, out = new Set()); v.forEach((x) => out.add(copy(x))); return out; }
+      seen.set(v, out = Array.isArray(v) ? new Array(v.length) : {});
+      for (const k of Object.keys(v)) out[k] = copy(v[k]);
+      return out;
+    };
+    return copy(root);
+  };
+}
+"#;
+
+/// The program handed to a runtime. Current EJS releases resolve `meriyah` and
+/// `astring` through `require` and export `jsc` as `{ default: fn }`; older ones
+/// expose the modules on `globalThis` and export a function directly. The shim
+/// covers both, and the call below accepts either export shape.
+fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
+    let mut program = String::from(STRUCTURED_CLONE);
+    program.push_str(lib);
+    program.push_str("\nObject.assign(globalThis, lib);\n");
+    program.push_str(
+        "var require = (name) => (globalThis.lib && globalThis.lib[name]) || globalThis[name];\n",
+    );
+    program.push_str(core);
+    program.push_str("\nvar __jsc = typeof jsc === 'function' ? jsc : jsc.default;\nconsole.log(JSON.stringify(__jsc(");
+    program.push_str(&serde_json::to_string(data)?);
+    program.push_str(")));\n");
+    Ok(program)
 }
 
 /// Solves `n` and signature challenges against the given player. Results are
@@ -307,36 +394,60 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
     let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
+    let program = solver_program(&scripts.0, &scripts.1, &data)?;
     let t = Instant::now();
     let stdout = run(&rt, program)?;
     let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
     if v.get("type").and_then(Value::as_str) == Some("error") {
-        return Err(anyhow!("solver: {}", v.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
+        return Err(anyhow!(
+            "solver: {}",
+            v.get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error")
+        ));
     }
-    let responses = v.get("responses").and_then(Value::as_array).ok_or_else(|| anyhow!("solver: no responses"))?;
+    let responses = v
+        .get("responses")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("solver: no responses"))?;
     let mut cache = solved_cache().lock();
     for (req, resp) in requests.iter().zip(responses) {
         let is_sig = req["type"] == "sig";
         if resp.get("type").and_then(Value::as_str) == Some("error") {
             if crate::perf::on() {
-                eprintln!("[jsc] {} challenge failed: {}", if is_sig { "sig" } else { "n" }, resp.get("error").and_then(Value::as_str).unwrap_or(""));
+                eprintln!(
+                    "[jsc] {} challenge failed: {}",
+                    if is_sig { "sig" } else { "n" },
+                    resp.get("error").and_then(Value::as_str).unwrap_or("")
+                );
             }
             continue;
         }
-        for (challenge, solved) in resp.get("data").and_then(Value::as_object).into_iter().flatten() {
-            let Some(solved) = solved.as_str() else { continue };
-            cache.insert((player.id.clone(), is_sig, challenge.clone()), solved.to_string());
-            if is_sig { &mut out.sig } else { &mut out.n }.insert(challenge.clone(), solved.to_string());
+        for (challenge, solved) in resp
+            .get("data")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let Some(solved) = solved.as_str() else {
+                continue;
+            };
+            cache.insert(
+                (player.id.clone(), is_sig, challenge.clone()),
+                solved.to_string(),
+            );
+            if is_sig { &mut out.sig } else { &mut out.n }
+                .insert(challenge.clone(), solved.to_string());
         }
     }
     if crate::perf::on() {
-        eprintln!("[jsc] {} solved {} n + {} sig challenges in {:?}", rt.describe(), todo_n.len(), todo_sig.len(), t.elapsed());
+        eprintln!(
+            "[jsc] {} solved {} n + {} sig challenges in {:?}",
+            rt.describe(),
+            todo_n.len(),
+            todo_sig.len(),
+            t.elapsed()
+        );
     }
     Ok(out)
 }
@@ -349,22 +460,39 @@ fn run(rt: &Runtime, program: String) -> Result<String> {
     let mut cmd = Command::new(&rt.path);
     match rt.kind {
         Kind::Deno => {
-            cmd.args(["run", "--ext=js", "--no-code-cache", "--no-prompt", "--no-remote", "--no-lock", "--node-modules-dir=none", "--no-config", "-"]);
+            cmd.args([
+                "run",
+                "--ext=js",
+                "--no-code-cache",
+                "--no-prompt",
+                "--no-remote",
+                "--no-lock",
+                "--node-modules-dir=none",
+                "--no-config",
+                "-",
+            ]);
         }
         Kind::Node => {
             // the permission flag left experimental status in Node 23.5
             if rt.version >= (23, 5, 0) {
                 cmd.arg("--permission");
             } else {
-                cmd.args(["--experimental-permission", "--no-warnings=ExperimentalWarning"]);
+                cmd.args([
+                    "--experimental-permission",
+                    "--no-warnings=ExperimentalWarning",
+                ]);
             }
             cmd.arg("-");
         }
         Kind::Embedded => unreachable!(),
     }
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     crate::api::streams::hide_window(&mut cmd);
-    let mut child = cmd.spawn().with_context(|| format!("starting {}", rt.describe()))?;
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("starting {}", rt.describe()))?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
     let writer = std::thread::spawn(move || {
         use std::io::Write;
@@ -381,7 +509,11 @@ fn run(rt: &Runtime, program: String) -> Result<String> {
         if started.elapsed() > RUN_TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(anyhow!("{} did not finish in {:?}", rt.describe(), RUN_TIMEOUT));
+            return Err(anyhow!(
+                "{} did not finish in {:?}",
+                rt.describe(),
+                RUN_TIMEOUT
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -389,7 +521,12 @@ fn run(rt: &Runtime, program: String) -> Result<String> {
     let stdout = out_reader.join().unwrap_or_default();
     if !status.success() {
         let err = err_reader.join().unwrap_or_default();
-        let line = err.lines().find(|l| l.contains("rror")).or_else(|| err.lines().next()).unwrap_or("").trim();
+        let line = err
+            .lines()
+            .find(|l| l.contains("rror"))
+            .or_else(|| err.lines().next())
+            .unwrap_or("")
+            .trim();
         return Err(anyhow!("{} failed: {line}", rt.describe()));
     }
     Ok(stdout)
@@ -408,34 +545,39 @@ fn read_all(pipe: Option<&mut impl std::io::Read>) -> String {
 /// one browser API the solver's output needs.
 fn run_embedded(program: String) -> Result<String> {
     use rquickjs::{Context, Function, Object, Runtime};
-    let worker = std::thread::Builder::new().name("quickjs".into()).stack_size(64 << 20).spawn(move || -> Result<String> {
-        let rt = Runtime::new().context("QuickJS runtime")?;
-        rt.set_max_stack_size(48 << 20);
-        let ctx = Context::full(&rt).context("QuickJS context")?;
-        ctx.with(|ctx| {
-            let logged = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-            let console = Object::new(ctx.clone())?;
-            let sink = logged.clone();
-            console.set(
-                "log",
-                Function::new(ctx.clone(), move |line: String| {
-                    let mut s = sink.borrow_mut();
-                    s.push_str(&line);
-                    s.push('\n');
-                })?,
-            )?;
-            ctx.globals().set("console", console)?;
-            if let Err(e) = ctx.eval::<(), _>(program.as_bytes()) {
-                let detail = match ctx.catch().into_exception() {
-                    Some(exc) => exc.message().unwrap_or_default(),
-                    None => String::new(),
-                };
-                return Err(anyhow!("QuickJS failed: {e} {detail}"));
-            }
-            Ok(logged.take())
-        })
-    })?;
-    worker.join().map_err(|_| anyhow!("QuickJS thread panicked"))?
+    let worker = std::thread::Builder::new()
+        .name("quickjs".into())
+        .stack_size(64 << 20)
+        .spawn(move || -> Result<String> {
+            let rt = Runtime::new().context("QuickJS runtime")?;
+            rt.set_max_stack_size(48 << 20);
+            let ctx = Context::full(&rt).context("QuickJS context")?;
+            ctx.with(|ctx| {
+                let logged = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+                let console = Object::new(ctx.clone())?;
+                let sink = logged.clone();
+                console.set(
+                    "log",
+                    Function::new(ctx.clone(), move |line: String| {
+                        let mut s = sink.borrow_mut();
+                        s.push_str(&line);
+                        s.push('\n');
+                    })?,
+                )?;
+                ctx.globals().set("console", console)?;
+                if let Err(e) = ctx.eval::<(), _>(program.as_bytes()) {
+                    let detail = match ctx.catch().into_exception() {
+                        Some(exc) => exc.message().unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    return Err(anyhow!("QuickJS failed: {e} {detail}"));
+                }
+                Ok(logged.take())
+            })
+        })?;
+    worker
+        .join()
+        .map_err(|_| anyhow!("QuickJS thread panicked"))?
 }
 
 #[cfg(test)]
@@ -446,16 +588,28 @@ mod tests {
     fn parses_player_id_and_sts() {
         let api = r"var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/b485e332\/www-widgetapi.vflset\/www-widgetapi.js';";
         assert_eq!(player_id(api).as_deref(), Some("b485e332"));
-        assert_eq!(player_id("https://www.youtube.com/s/player/0123abcd/base.js").as_deref(), Some("0123abcd"));
+        assert_eq!(
+            player_id("https://www.youtube.com/s/player/0123abcd/base.js").as_deref(),
+            Some("0123abcd")
+        );
         assert_eq!(player_id("nothing here"), None);
-        assert_eq!(signature_timestamp("a={signatureTimestamp:20779,b:1}"), Some(20779));
-        assert_eq!(signature_timestamp("signatureTimestamp=20780&x"), Some(20780));
+        assert_eq!(
+            signature_timestamp("a={signatureTimestamp:20779,b:1}"),
+            Some(20779)
+        );
+        assert_eq!(
+            signature_timestamp("signatureTimestamp=20780&x"),
+            Some(20780)
+        );
         assert_eq!(signature_timestamp("no sts"), None);
     }
 
     #[test]
     fn parses_runtime_versions() {
-        assert_eq!(parse_version("deno 2.9.8 (stable, release, aarch64-apple-darwin)\nv8 14.0\n"), Some((2, 9, 8)));
+        assert_eq!(
+            parse_version("deno 2.9.8 (stable, release, aarch64-apple-darwin)\nv8 14.0\n"),
+            Some((2, 9, 8))
+        );
         assert_eq!(parse_version("v24.20.0\n"), Some((24, 20, 0)));
         assert_eq!(parse_version("garbage"), None);
     }
@@ -469,10 +623,48 @@ mod tests {
     }
 
     #[test]
+    fn solver_program_shims_modules_and_unwraps_the_default_export() {
+        let lib =
+            "var lib = { lib: { meriyah: { parse: (value) => 'parsed:' + value }, astring: {} } };";
+        let core = "var jsc = (() => { const parser = require('meriyah'); return { default: (data) => ({ type: 'result', data: parser.parse(data.x) }) }; })();";
+        let program = solver_program(lib, core, &json!({ "x": 1 })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["data"], "parsed:1");
+    }
+
+    #[test]
+    fn the_built_in_engine_can_clone_syntax_trees() {
+        let core = "var jsc = () => { const a = { list: [1, , { re: /x/gi }], big: 5n }; a.self = a; const b = structuredClone(a); \
+                    b.list[2].re.lastIndex = 9; b.list[0] = 2; \
+                    return [b.self === b, a.list[0], b.list.length, 1 in b.list, b.list[2].re.flags, a.list[2].re.lastIndex, b.big === 5n]; };";
+        let out = run_embedded(solver_program("var lib = {};", core, &json!({})).unwrap()).unwrap();
+        assert_eq!(out.trim(), r#"[true,1,3,false,"gi",0,true]"#);
+    }
+
+    #[test]
+    fn solver_program_keeps_a_function_export() {
+        let lib = "var lib = { meriyah: { parse: (value) => 'old:' + value }, astring: {} };";
+        let core =
+            "var jsc = (data) => ({ type: 'result', data: require('meriyah').parse(data.x) });";
+        let program = solver_program(lib, core, &json!({ "x": 1 })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["data"], "old:1");
+    }
+
+    #[test]
     #[ignore = "needs network"]
     fn solves_live_challenges() {
         let p = player().unwrap();
-        println!("player {} sts {:?} runtime {}", p.id, p.sts, runtime().describe());
+        println!(
+            "player {} sts {:?} runtime {}",
+            p.id,
+            p.sts,
+            runtime().describe()
+        );
         let s = solve(&p, &["Ah-_xXRqTGCumKp9a".into()], &[]).unwrap();
         println!("{s:?}");
         assert_eq!(s.n.len(), 1);
@@ -485,7 +677,7 @@ mod tests {
         let p = player().unwrap();
         let scripts = scripts().unwrap();
         let data = json!({ "type": "player", "player": p.js, "requests": [{ "type": "n", "challenges": ["Ah-_xXRqTGCumKp9a"] }], "output_preprocessed": false });
-        let program = format!("{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n", scripts.0, scripts.1, data);
+        let program = solver_program(&scripts.0, &scripts.1, &data).unwrap();
         let t = Instant::now();
         let out = run_embedded(program).unwrap();
         println!("{out} in {:?}", t.elapsed());

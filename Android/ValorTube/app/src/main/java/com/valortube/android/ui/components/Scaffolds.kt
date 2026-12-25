@@ -72,6 +72,8 @@ import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.launch
 
 /**
  * A screen whose header slides away while scrolling down and comes back on any scroll up,

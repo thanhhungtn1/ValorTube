@@ -56,14 +56,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.valortube.android.ui.FocusSurface
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import androidx.compose.ui.unit.dp
 
 /** Moving highlight used by loading placeholders. */
 fun Modifier.shimmer(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp)): Modifier = composed {
@@ -117,7 +118,13 @@ fun Chip(label: String, selected: Boolean, leading: ImageVector? = null, onClick
     val isCar = LocalFormFactor.current == FormFactor.CarBox
     val bg by androidx.compose.animation.animateColorAsState(if (selected) extra.chipSelected else extra.chip, tween(180), label = "chipBg")
     val fg by androidx.compose.animation.animateColorAsState(if (selected) extra.onChipSelected else MaterialTheme.colorScheme.onSurface, tween(180), label = "chipFg")
-    Surface(onClick = onClick, shape = RoundedCornerShape(if (isCar) 12.dp else 8.dp), color = bg, contentColor = fg) {
+    val corner = if (isCar) 12.dp else 8.dp
+    Surface(
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = fg,
+        modifier = Modifier.pressable(onClick = onClick, sink = 0.93f, corner = corner, highlight = false),
+    ) {
         Row(
             Modifier.padding(horizontal = if (isCar) 16.dp else 12.dp, vertical = if (isCar) 12.dp else 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +194,7 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? 
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
-            Surface(onClick = onAction, shape = RoundedCornerShape(18.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, StreamTubeTheme.extra.divider)) {
+            FocusSurface(onClick = onAction, shape = RoundedCornerShape(18.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, StreamTubeTheme.extra.divider)) {
                 Text(action, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
         }

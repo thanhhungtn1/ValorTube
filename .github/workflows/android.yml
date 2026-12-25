@@ -18,18 +18,18 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.3.13750724
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       # Rust core (crates/): compile for the three ABIs and generate the
       # UniFFI Kotlin bindings before Gradle sees jniLibs; both outputs
@@ -64,7 +64,7 @@ jobs:
           LIVE_SCREENS: ${{ inputs.live_screens || 'false' }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateInstallerTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --tests "com.valortube.android.TvSearchUiTest" -PliveScreens="$LIVE_SCREENS" --no-daemon
+          ./gradlew testDebugUnitTest --tests "com.valortube.android.LibraryDbTest" --tests "com.valortube.android.LogicTest" --tests "com.valortube.android.NewFeaturesTest" --tests "com.valortube.android.ScreensTest" --tests "com.valortube.android.AccountSyncTest" --tests "com.valortube.android.LiveChatTest" --tests "com.valortube.android.EndScreenTest" --tests "com.valortube.android.AppUpdaterTest" --tests "com.valortube.android.UpdateInstallerTest" --tests "com.valortube.android.UpdateDialogTest" --tests "com.valortube.android.LocaleParseTest" --tests "com.valortube.android.VideoMetadataLocaleTest" --tests "com.valortube.android.RotationExitTest" --tests "com.valortube.android.WatchReporterTest" --tests "com.valortube.android.TvSearchUiTest" -PliveScreens="$LIVE_SCREENS" --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'
@@ -109,7 +109,7 @@ jobs:
             echo "::error::APK signing certificate does not match ANDROID_CERT_SHA256"; exit 1
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
           name: valortube-android

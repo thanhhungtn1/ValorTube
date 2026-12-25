@@ -48,7 +48,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +62,7 @@ import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.ui.tv.LocalTvFocusMemory
 import com.valortube.android.ui.tv.tvActivateOnCenter
 import com.valortube.android.ui.tv.tvFocusKey
+import androidx.compose.ui.focus.focusRequester
 
 /** One row of a settings page. [search] is the text the settings search matches. */
 sealed class PrefItem(val title: String, val search: String) {
@@ -73,6 +73,7 @@ sealed class PrefItem(val title: String, val search: String) {
         val summaryOff: String = summaryOn,
         val checked: Boolean,
         val enabled: Boolean = true,
+        val icon: ImageVector? = null,
         val onChange: (Boolean) -> Unit,
     ) : PrefItem(title, "$title $summaryOn $summaryOff")
 
@@ -87,7 +88,7 @@ sealed class PrefItem(val title: String, val search: String) {
         val optionDescriptions: List<String>? = null,
         val icon: ImageVector? = null,
         val onSelect: (Int) -> Unit,
-    ) : PrefItem(title, "$title ${summary.orEmpty()} ${options.joinToString(" ")}")
+    ) : PrefItem(title, "$title ${summary.orEmpty()} ${description.orEmpty()} ${options.joinToString(" ")} ${optionDescriptions.orEmpty().joinToString(" ")}")
 
     class Input(
         title: String,
@@ -360,12 +361,12 @@ private fun ActionRow(p: PrefItem.Action, memoryKey: String? = null, focusReques
 
 /** Accent color swatches, shown as a row of circles with a check on the selected one. */
 @Composable
-internal fun AccentPicker(colors: List<Pair<Long, String>>, selected: Long, enabled: Boolean, onPick: (Long) -> Unit) {
+internal fun AccentPicker(title: String, summary: String, colors: List<Pair<Long, String>>, selected: Long, enabled: Boolean, onPick: (Long) -> Unit) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, label = "accentAlpha")
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).alpha(alpha)) {
-        Text("Accent color", style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(
-            if (enabled) colors.firstOrNull { it.first == selected }?.second ?: "Custom" else "Using your wallpaper colors",
+            summary,
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(12.dp))

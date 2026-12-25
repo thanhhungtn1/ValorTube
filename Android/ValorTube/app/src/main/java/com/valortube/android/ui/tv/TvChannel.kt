@@ -43,9 +43,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -64,6 +64,7 @@ import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.focusRequester
 
 /**
  * Channel page: banner + identity header with Subscribe, tab pills
@@ -171,7 +172,7 @@ fun TvChannelPage(
                         }
                     }
                     Text(
-                        listOfNotNull(d.handle, d.subscribers.takeIf { it >= 0 }?.let { Format.subscribers(it) }).joinToString(" • "),
+                        listOfNotNull(d.handle, d.subscribers.takeIf { it >= 0 }?.let { Format.subscribers(LocalResources.current, it) }).joinToString(" • "),
                         fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (d.description.isNotBlank()) {

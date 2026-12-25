@@ -13,7 +13,7 @@ mod links;
 mod locale;
 #[cfg(windows)]
 mod media_controls;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;
@@ -21,6 +21,7 @@ mod perf;
 mod player;
 mod recommend;
 mod store;
+mod taskbar_progress;
 #[cfg(windows)]
 mod tray;
 mod ui;
@@ -39,10 +40,13 @@ fn saved_window_placement(cx: &App) -> (WindowBounds, Option<DisplayId>) {
         if w >= 640.0 && h >= 400.0 {
             let b = Bounds::new(point(px(f("x")), px(f("y"))), size(px(w), px(h)));
             let saved_display = v.get("display").and_then(|d| d.as_str());
-            let display = cx.displays().into_iter()
+            let display = cx
+                .displays()
+                .into_iter()
                 .filter(|d| d.bounds().intersects(&b))
                 .max_by_key(|d| {
-                    let matches_saved = saved_display.is_some_and(|saved| d.uuid().is_ok_and(|id| id.to_string() == saved));
+                    let matches_saved = saved_display
+                        .is_some_and(|saved| d.uuid().is_ok_and(|id| id.to_string() == saved));
                     (d.bounds().contains(&b.center()), matches_saved)
                 });
             if let Some(display) = display {
@@ -79,7 +83,10 @@ pub fn save_window_bounds(window: &Window, cx: &App) {
     if b.size.width <= px(0.) || b.size.height <= px(0.) {
         return;
     }
-    let display = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+    let display = window
+        .display(cx)
+        .and_then(|d| d.uuid().ok())
+        .map(|id| id.to_string());
     let v = serde_json::json!({
         "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
         "w": f32::from(b.size.width), "h": f32::from(b.size.height),
@@ -101,7 +108,10 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
     // The network worker does not depend on the UI thread. GPUI only allows
     // 200 ms for async quit handlers, so wait here with a bounded exit delay.
     if let Some(pending) = api::web::pending_reports() {
-        if pending.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
+        if pending
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .is_err()
+        {
             eprintln!("streamtube: YouTube watch reports did not finish before exit");
         }
     }
@@ -124,6 +134,9 @@ fn main() {
     }
     store::init();
     api::web::sweep_cookie_files();
+    if store::settings_snapshot().start_with_windows {
+        store::sync_autostart();
+    }
     perf::mark("store");
     display::choose();
     perf::mark("display");
@@ -156,6 +169,9 @@ fn main() {
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(720.), px(480.))),
+                // the app draws its own title bar; KDE added a second one (#664)
+                #[cfg(target_os = "linux")]
+                window_decorations: Some(WindowDecorations::Client),
                 // GPUI draws an inactive window at most ~30 times a second by default, so a
                 // 60 fps video watched next to another app ran at half rate; frames are only
                 // drawn when something changed, so an idle background window still costs nothing
@@ -172,6 +188,7 @@ fn main() {
                 media_controls::init(window, cx);
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
+                taskbar_progress::init(window, cx);
                 let app = cx.new(|cx| ui::app::AppView::new(window, cx));
                 cx.new(|_| ui::app::Shell::new(app))
             })

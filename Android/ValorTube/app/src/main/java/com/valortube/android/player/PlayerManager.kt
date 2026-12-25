@@ -31,6 +31,7 @@ import com.valortube.android.data.prefs.SegmentAction
 import com.valortube.android.data.prefs.SettingsRepository
 import com.valortube.android.data.services.Segment
 import com.valortube.android.data.services.SponsorBlock
+import com.valortube.android.ui.youTubeReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +46,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlin.math.min
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.media3.common.MimeTypes
 
 @Immutable
 data class QualityOption(val height: Int, val fps: Int, val label: String)
@@ -89,6 +93,16 @@ data class PlayerState(
 ) {
     val hasNext: Boolean get() = queueIndex < queue.lastIndex || (details?.related?.any { it is VideoItem } == true)
     val hasPrevious: Boolean get() = queueIndex > 0
+    /** Adds [video] to the queue, moving it if it was already there; the current video keeps its place. */
+    fun withQueued(video: VideoItem, next: Boolean): PlayerState {
+        val playing = current ?: return this
+        fun moves(v: VideoItem) = v.id == video.id && v.id != playing.id
+        val index = queueIndex - queue.take(queueIndex).count(::moves)
+        val q = queue.filterNot(::moves).toMutableList()
+        q.add(if (next) (index + 1).coerceAtMost(q.size) else q.size, video)
+        return copy(queue = q, queueIndex = index)
+    }
+
     val upNext: VideoItem? get() = queue.getOrNull(queueIndex + 1) ?: details?.related?.filterIsInstance<VideoItem>()?.firstOrNull { !it.isLive }
 }
 
@@ -171,6 +185,8 @@ class PlayerManager(
     @Volatile var inPictureInPicture = false
 
     private var loadJob: Job? = null
+    /** Counts loads, so a slow answer for a video that was left can't replace the one playing now. */
+    private var loadId = 0
     private var tickJob: Job? = null
     private var skippedThisView = mutableSetOf<String>()
     private var recordedHistory = false
@@ -214,6 +230,11 @@ class PlayerManager(
                 }
                 if (playbackState == Player.STATE_ENDED) onEnded()
                 updateProgress()
+            }
+
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                // Each time round a loop skips its segments again.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) skippedThisView.clear()
             }
 
             override fun onTracksChanged(tracks: Tracks) = readTracks(tracks)
@@ -289,15 +310,7 @@ class PlayerManager(
     }
 
     fun addToQueue(video: VideoItem, next: Boolean) {
-        _state.update { s ->
-            if (s.current == null) return@update s
-            val q = s.queue.toMutableList()
-            q.removeAll { it.id == video.id && it.id != s.current.id }
-            val at = if (next) (s.queueIndex + 1).coerceAtMost(q.size) else q.size
-            q.add(at, video)
-            s.copy(queue = q)
-        }
-        if (_state.value.current == null) play(video)
+        if (_state.value.current == null) play(video) else _state.update { it.withQueued(video, next) }
     }
 
     fun removeFromQueue(index: Int) {
@@ -321,9 +334,11 @@ class PlayerManager(
 
     /** Plays a downloaded file. Details (comments, related) still load from YouTube when online. */
     fun playOffline(video: VideoItem, uri: android.net.Uri) {
+        cancelAutoplay()
         savePosition()
         finishReport()
         loadJob?.cancel()
+        loadId++
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = false
@@ -343,7 +358,7 @@ class PlayerManager(
         _state.update {
             PlayerState(
                 current = video, details = stub, queue = listOf(video), offline = true, speed = it.speed,
-                aspectRatio = 16f / 9f,
+                aspectRatio = 16f / 9f, sleepAt = it.sleepAt, sleepAtEnd = it.sleepAtEnd,
             )
         }
         _progress.value = Progress(durationMs = video.durationSec * 1000)
@@ -360,7 +375,7 @@ class PlayerManager(
                 .apply { clearAllVideoQualityConstraints(this) }
         )
         player.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setMediaId(video.id).setMediaMetadata(meta).build())
-        player.repeatMode = Player.REPEAT_MODE_OFF
+        applyRepeat()
         player.prepare()
         player.playWhenReady = true
         loadJob = scope.launch {
@@ -381,6 +396,7 @@ class PlayerManager(
         // A retry of the same video goes on with the same report.
         if (video.id != _state.value.current?.id) finishReport()
         loadJob?.cancel()
+        loadId++
         skippedThisView = mutableSetOf()
         recordedHistory = false
         pendingQualityApply = true
@@ -466,7 +482,7 @@ class PlayerManager(
         val source = core?.let { runCatching { MediaSources.buildFromCore(details, it, _state.value.audioOnly, tlang) }.getOrNull() }
             ?: MediaSources.build(details, _state.value.audioOnly, tlang)
         if (details.isLive || startMs <= 0L) player.setMediaSource(source) else player.setMediaSource(source, startMs)
-        player.repeatMode = if (_state.value.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        applyRepeat()
         player.prepare()
         player.playWhenReady = true
         _state.update { it.copy(loading = false) }
@@ -492,6 +508,8 @@ class PlayerManager(
     fun retry() {
         val cur = _state.value.current ?: return
         val pos = player.currentPosition.takeIf { it > 0 }
+        val id = loadId
+        _state.update { it.copy(loading = true, error = null) }
         scope.launch {
             RustCore.invalidateStream(cur.id)
             // OPTIMIZATION: Parallel refresh of details and streams
@@ -503,7 +521,7 @@ class PlayerManager(
             } catch (e: Exception) {
                 // Ignore, load() will handle errors
             }
-            load(cur, pos)
+            if (loadId == id) load(cur, pos)
         }
     }
 
@@ -513,6 +531,7 @@ class PlayerManager(
         if (d != null && !retriedAfterError && !_state.value.offline) {
             retriedAfterError = true
             val pos = player.currentPosition
+            val id = loadId
             scope.launch {
                 try {
                     RustCore.invalidateStream(d.id)
@@ -521,10 +540,11 @@ class PlayerManager(
                     val coreDeferred = async { RustCore.resolveStreams(d.id, forceRefresh = true) }
                     val fresh = freshDeferred.await()
                     val core = coreDeferred.await()
+                    if (loadId != id) return@launch
                     _state.update { it.copy(details = fresh) }
                     prepare(fresh, pos, core)
                 } catch (e: Exception) {
-                    _state.update { it.copy(error = friendlyError(e)) }
+                    if (loadId == id) _state.update { it.copy(error = friendlyError(e)) }
                 }
             }
             return
@@ -540,7 +560,7 @@ class PlayerManager(
             name.contains("Private") -> "This video is private."
             name.contains("Geographic") -> "This video isn't available in your country."
             name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
-            name.contains("ContentNotAvailable") -> msg.ifBlank { "This video is unavailable." }
+            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { "This video is unavailable." }
             e is java.io.IOException -> "Couldn't reach YouTube. Check your connection."
             else -> msg.ifBlank { "Something went wrong loading this video." }
         }
@@ -577,6 +597,7 @@ class PlayerManager(
 
     fun seekTo(ms: Long) {
         cancelAutoplay()
+        if (ms <= 0) skippedThisView.clear() // from the start again: segments skip again too
         player.seekTo(ms.coerceAtLeast(0))
         updateProgress()
         _state.update { it.copy(skipPrompt = null) }
@@ -619,7 +640,11 @@ class PlayerManager(
         savePosition(finished = true)
         finishReport()
         val s = _state.value
-        if (s.sleepAtEnd) { _state.update { it.copy(sleepAtEnd = false) }; return }
+        if (s.sleepAtEnd) {
+            _state.update { it.copy(sleepAtEnd = false) }
+            applyRepeat()
+            return
+        }
         if (s.loop) return
         // A queue or playlist goes straight on; Up next counts down first, like YouTube, and can be cancelled.
         if (s.queueIndex < s.queue.lastIndex) { next(); return }
@@ -657,8 +682,14 @@ class PlayerManager(
     }
 
     fun setLoop(loop: Boolean) {
-        player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         _state.update { it.copy(loop = loop) }
+        applyRepeat()
+    }
+
+    /** A looping video never ends, so "sleep at the end of the video" holds the loop back. */
+    private fun applyRepeat() {
+        val s = _state.value
+        player.repeatMode = if (s.loop && !s.sleepAtEnd) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
     fun setRepeatA(ms: Long = player.currentPosition) {
@@ -699,6 +730,7 @@ class PlayerManager(
 
     fun setSleepTimer(minutes: Int) {
         _state.update { it.copy(sleepAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0, sleepAtEnd = minutes == -1) }
+        applyRepeat()
         if (minutes != 0) startTicker()
     }
 
@@ -709,6 +741,7 @@ class PlayerManager(
         loadJob?.cancel()
         lastCore = null
         pendingSelectTranslatedCaption = false
+        loadId++
         player.stop()
         player.clearMediaItems()
         _state.value = PlayerState()

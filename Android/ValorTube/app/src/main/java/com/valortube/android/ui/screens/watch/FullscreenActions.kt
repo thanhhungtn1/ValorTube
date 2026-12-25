@@ -35,11 +35,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalResources
 import com.valortube.android.data.Rating
 import com.valortube.android.player.PlayerState
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.util.Format
+import androidx.compose.material.icons.outlined.Share
 
 /** The row under the fullscreen seek bar, like YouTube's: like, dislike, comments, save, share. */
 @Composable
@@ -58,8 +60,8 @@ fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> 
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val likes = (d?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }
-        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { "Like ${Format.compact(it + if (liked) 1 else 0)}" } ?: "Like", selected = liked) { vm.toggleLike() }
-        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike", selected = disliked) { vm.toggleDislike() }
+        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { "Like ${Format.compact(LocalResources.current, it + if (liked) 1 else 0)}" } ?: "Like", selected = liked) { vm.toggleLike() }
+        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike", selected = disliked) { vm.toggleDislike() }
         if (!settings.hideComments) {
             val label = if (live != null) "Live chat" else comments?.state?.collectAsState()?.value?.countText ?: "Comments"
             FsButton(Icons.AutoMirrored.Outlined.Comment, label, selected = commentsOpen, onClick = onComments)

@@ -43,9 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import androidx.compose.ui.focus.focusRequester
 
 /** One TV Home category chip: a kiosk feed, an Explore channel, or a special (All / Recently uploaded). */
 private data class TvHomeChipDef(
@@ -1052,7 +1053,7 @@ private fun TvFeatured(
     val resuming = progress != null && progress in 0.02f..0.95f
     val meta = listOfNotNull(
         video.channelName.ifBlank { null },
-        video.viewCount.takeIf { it >= 0 }?.let { Format.views(it) },
+        video.viewCount.takeIf { it >= 0 }?.let { Format.views(LocalResources.current, it) },
         video.uploadedText,
     ).joinToString("  •  ")
     Box(

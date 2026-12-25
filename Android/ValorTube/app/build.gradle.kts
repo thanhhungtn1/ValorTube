@@ -186,6 +186,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.robolectric)
+    // The SDK 36 jar that Robolectric 4.16 asks for; keep it out of the test classpath.
+    // When bumping Robolectric or adding a `@Config(sdk = ...)`, check its SdkConfig for the
+    // matching android-all-instrumented version and update this pin: dependency.dir has no
+    // Maven Central fallback, so a missing jar fails the test class immediately.
     robolectricAndroidAll("org.robolectric:android-all-instrumented:16-robolectric-13921718-i7")
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

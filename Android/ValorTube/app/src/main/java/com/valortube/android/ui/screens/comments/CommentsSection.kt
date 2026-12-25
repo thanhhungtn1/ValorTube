@@ -7,7 +7,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,7 +79,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -90,12 +88,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.valortube.android.ui.focusClickable
+import com.valortube.android.ui.components.Avatar
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.focus.focusRequester
 import com.valortube.android.data.innertube.WebComment
 import com.valortube.android.data.innertube.Items
 import com.valortube.android.player.Progress
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
-import com.valortube.android.ui.components.Avatar
 import com.valortube.android.ui.components.ErrorState
 import com.valortube.android.ui.components.OnNearEnd
 import com.valortube.android.ui.components.VerifiedBadge
@@ -104,8 +107,6 @@ import com.valortube.android.ui.components.shimmer
 import com.valortube.android.ui.describe
 import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 /** What the composer is doing: a new comment, a reply, or an edit. */
 private sealed interface Draft {
@@ -258,7 +259,7 @@ private fun SortChip(label: String, selected: Boolean, compact: Boolean = false,
     Box(
         Modifier.height(if (compact) 28.dp else 32.dp).clip(RoundedCornerShape(8.dp))
             .background(if (selected) MaterialTheme.colorScheme.onSurface else extra.chip)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
+            .focusClickable(RoundedCornerShape(8.dp), onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -491,7 +492,7 @@ private fun CreatorHeartBadge(avatarUrl: String?) {
                 .padding(1.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(9.dp), tint = StreamTubeTheme.extra.brand)
+            Icon(Icons.Filled.Favorite, "Hearted by creator", Modifier.size(9.dp), tint = Color(0xFFFF0033))
         }
     }
 }

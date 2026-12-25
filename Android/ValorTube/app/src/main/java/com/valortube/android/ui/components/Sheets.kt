@@ -19,12 +19,12 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.NotInterested
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.NotInterested
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Share
@@ -125,7 +125,7 @@ fun VideoMenuSheet(
                 c.scope.launch {
                     val sent = c.engagement.markNotInterested(video)
                     if (sent) {
-                        actions.toast("Not interested — told YouTube")
+                        actions.toast("Not interested - told YouTube")
                     } else {
                         actions.toast("Video removed. You won't see it in your feeds again.", "Undo") {
                             c.scope.launch { c.settings.edit { it[com.valortube.android.data.prefs.K.notInterested] = (it[com.valortube.android.data.prefs.K.notInterested] ?: emptySet()) - id } }
@@ -156,7 +156,7 @@ fun VideoMenuSheet(
 
 @Composable
 fun MenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).pressable(onClick = onClick, sink = 0.985f, corner = 10.dp).padding(horizontal = 12.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null)
         Spacer(Modifier.width(20.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)

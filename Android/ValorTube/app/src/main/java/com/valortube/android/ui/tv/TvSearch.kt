@@ -59,15 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -83,7 +82,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.valortube.android.AppContainer
@@ -99,6 +97,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.unit.dp
 
 private data class TvSuggestionItem(val query: String, val isHistory: Boolean) {
     val key: String get() = "${if (isHistory) "h" else "s"}:$query"
@@ -981,10 +982,11 @@ private fun TvChannelGridCard(
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val subtitle = remember(item) {
+    val res = LocalResources.current
+    val subtitle = remember(item, res) {
         listOfNotNull(
             item.handle,
-            item.subscribers.takeIf { it >= 0 }?.let { Format.subscribers(it) },
+            item.subscribers.takeIf { it >= 0 }?.let { Format.subscribers(res, it) },
             item.videoCount.takeIf { it >= 0 }?.let { "$it videos" },
         ).joinToString(" • ").ifBlank { "Channel" }
     }

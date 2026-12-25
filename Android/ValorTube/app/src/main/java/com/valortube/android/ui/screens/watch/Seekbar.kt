@@ -1,6 +1,7 @@
 package com.valortube.android.ui.screens.watch
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +48,7 @@ import com.valortube.android.data.model.Chapter
 import com.valortube.android.data.model.StoryboardSet
 import com.valortube.android.data.services.Segment
 import com.valortube.android.util.Format
+import androidx.compose.runtime.mutableStateMapOf
 
 /**
  * The seek bar: played and buffered ranges, chapter gaps, SponsorBlock segments in their
@@ -68,7 +70,10 @@ fun Seekbar(
     scrubMs: Long? = null,
     repeatA: Long? = null,
     repeatB: Long? = null,
+    /** The controls are hidden: only a thin line on the bottom edge, which takes no touches. */
+    resting: Boolean = false,
 ) {
+    val rest by animateFloatAsState(if (resting) 1f else 0f, label = "rest")
     val accent = MaterialTheme.colorScheme.primary
     val dur = durationMs.coerceAtLeast(1)
     val scrub by rememberUpdatedState(scrubMs)
@@ -80,11 +85,11 @@ fun Seekbar(
         modifier
             .fillMaxWidth()
             .height(SeekbarHeight)
-            .pointerInput(Unit) {
-                detectTapGestures { o -> onSeek((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) }
+            .pointerInput(resting) {
+                if (!resting) detectTapGestures { o -> onSeek((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) }
             }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
+            .pointerInput(resting) {
+                if (!resting) detectHorizontalDragGestures(
                     onDragStart = { o -> onScrub((o.x / size.width * latestDur).toLong().coerceIn(0, latestDur)) },
                     onDragEnd = { scrub?.let(onSeek); onScrub(null) },
                     onDragCancel = { onScrub(null) },
@@ -96,7 +101,7 @@ fun Seekbar(
             }
     ) {
         val h = trackHeight.toPx()
-        val y = size.height / 2 - h / 2
+        val y = (size.height / 2 - h / 2).let { it + (size.height - h - it) * rest }
         val w = size.width
         val shown = (scrubMs ?: positionMs).toFloat() / dur
         val gap = 2.dp.toPx()

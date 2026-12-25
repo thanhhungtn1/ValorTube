@@ -7,11 +7,41 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+
+/// Interface scale (1.0 = 100%): smallest, largest, step and default.
+pub const UI_SCALE_MIN: f32 = 0.5;
+pub const UI_SCALE_MAX: f32 = 1.5;
+pub const UI_SCALE_STEP: f32 = 0.05;
+pub const UI_SCALE_DEFAULT: f32 = 1.0;
+
+/// `cur` snapped to the `UI_SCALE_STEP` grid, moved `steps`, clamped to [UI_SCALE_MIN, UI_SCALE_MAX].
+pub fn ui_scale_step(cur: f32, steps: i32) -> f32 {
+    let step_percent = (UI_SCALE_STEP * 100.0).round() as i32;
+    let percent = (cur * 100.0).round() as i32;
+    let grid = ((percent as f32 / step_percent as f32).round() as i32) * step_percent;
+    let lo = (UI_SCALE_MIN * 100.0).round() as i32;
+    let hi = (UI_SCALE_MAX * 100.0).round() as i32;
+    (grid + steps * step_percent).clamp(lo, hi) as f32 / 100.0
+}
 
 pub const DEFAULT_UP_NEXT_THUMBNAIL_WIDTH: u32 = 168;
-pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[(128, "Small"), (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"), (208, "Large")];
+pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[
+    (128, "Small"),
+    (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"),
+    (208, "Large"),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubscriptionFilter {
+    #[default]
+    All,
+    Videos,
+    Shorts,
+    Live,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -22,6 +52,8 @@ pub struct Settings {
     pub accent: u32,
     pub start_page: String,
     pub minimize_to_tray: bool,
+    /// start the app when Windows starts (an entry under HKCU\...\Run)
+    pub start_with_windows: bool,
     pub grid_columns: u32,
     pub up_next_thumbnail_width: u32,
     // Region
@@ -38,6 +70,11 @@ pub struct Settings {
     pub theater_mode: bool,
     pub theater_full_height: bool,
     pub pip_always_on_top: bool,
+    /// open picture-in-picture when the main window loses focus while a video plays,
+    /// and close it again when the window gets it back (like Chrome)
+    pub auto_pip: bool,
+    /// show the mini player when the watch page's video is scrolled off screen
+    pub scroll_mini_player: bool,
     pub default_quality: u32,
     pub codec_pref: String,
     pub default_speed: f64,
@@ -48,10 +85,16 @@ pub struct Settings {
     pub autoplay_next: bool,
     pub resume_playback: bool,
     pub volume: f64,
-    pub hwdec: bool,
+    /// libmpv `hwdec`: "auto" (direct where supported), "auto-copy" or "no"
+    #[serde(default = "default_hwdec", deserialize_with = "deserialize_hwdec")]
+    pub hwdec: String,
+    /// render video at its native size instead of downscaling it to the player
+    pub full_resolution: bool,
     pub audio_only: bool,
     pub captions_enabled: bool,
     pub captions_lang: String,
+    /// language YouTube translates the chosen caption track into ("" = off)
+    pub caption_translate: String,
     pub loop_video: bool,
     pub seek_step: f64,
     // SponsorBlock / DeArrow / RYD
@@ -65,6 +108,7 @@ pub struct Settings {
     pub dearrow_thumbnails: bool,
     pub ryd: bool,
     // Distraction-free / content filtering
+    pub hide_home_feed: bool,
     pub hide_shorts: bool,
     pub hide_live: bool,
     pub hide_upcoming: bool,
@@ -82,14 +126,17 @@ pub struct Settings {
     pub blocked_keywords: Vec<String>,
     /// (channel_id, name)
     pub blocked_channels: Vec<(String, String)>,
-    /// (video_id, title) hidden via "Not interested"
+    /// (video_id, title) hidden from feeds
     pub hidden_videos: Vec<(String, String)>,
+    /// draw a × on video cards that hides the video
+    pub hide_button_on_cards: bool,
     // Privacy
     pub history_enabled: bool,
     pub search_history_enabled: bool,
     /// look for a new version on GitHub at startup
     pub check_updates: bool,
     // Subscriptions
+    pub subscription_filter: SubscriptionFilter,
     pub feed_source: String,
     pub feed_include_shorts: bool,
     pub feed_include_live: bool,
@@ -118,6 +165,7 @@ pub struct Settings {
     /// edge around the text when there's no background:
     /// "outline-shadow", "outline", "shadow" or "none"
     pub caption_edge: String,
+    pub caption_align: String,
     pub controls_hide_ms: u64,
     pub show_storyboard: bool,
     // SponsorBlock account (private ID, used for voting)
@@ -131,6 +179,8 @@ pub struct Settings {
     pub ipv4_only: bool,
     pub background_play: bool,
     pub independent_tab_playback: bool,
+    /// keep playing in the mini player when leaving a video page or closing its tab
+    pub miniplayer_on_leave: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
     pub shorts_in_player: bool,
@@ -145,6 +195,7 @@ pub struct Settings {
     /// "light" | "default" | "strong": gradient behind the player controls
     pub controls_shade: String,
     pub double_click_fullscreen: bool,
+    pub video_wheel_volume: bool,
     pub original_audio: bool,
     /// play a muted preview when the pointer rests on a thumbnail
     pub hover_preview: bool,
@@ -154,12 +205,25 @@ pub struct Settings {
     pub aspect_mode: String,
     /// keep page scrollbars on screen instead of showing them on hover
     pub always_scrollbars: bool,
+    pub middle_click_scroll: bool,
+    /// glide the page after each mouse-wheel notch or scroll key instead of jumping a step
+    pub smooth_scrolling: bool,
     /// show the video title in the upper-left corner of the player when controls are visible
     pub show_player_title: bool,
     /// group subscriptions feed videos into day buckets (Today, Yesterday, ...)
     pub feed_group_by_day: bool,
     /// audio equalizer preset ("flat", "bass", "voice", "treble", "warm")
     pub eq_preset: String,
+    /// buffer about 20 minutes ahead instead of 40 seconds
+    pub read_ahead: bool,
+    /// picture look from the player's Picture panel ("normal", a preset, or "custom")
+    pub picture_preset: String,
+    /// brightness, tint hue, tint strength and an unused slot, used when custom
+    pub picture_adjust: [i32; 4],
+    /// the speed button on the player bar
+    pub speed_button: bool,
+    /// the Picture button on the player bar
+    pub picture_button: bool,
     /// turn loud videos down to YouTube's static loudness reference
     pub normalize_volume: bool,
     /// keep the tab bar visible even when only one tab is open
@@ -171,13 +235,47 @@ pub struct Settings {
     pub delete_installer_after_update: bool,
 }
 
+fn default_hwdec() -> String {
+    "auto-copy".into()
+}
+
+/// The value passed to mpv's `hwdec`; an unknown stored value falls back to
+/// auto-copy, the mode that worked on the widest range of GPUs.
+pub(crate) fn hwdec_value(mode: &str) -> &str {
+    match mode {
+        "auto" | "auto-copy" | "no" => mode,
+        _ => "auto-copy",
+    }
+}
+
+/// Older settings stored a boolean (`true` = auto-copy, `false` = no). Accept both
+/// so an update keeps the choice instead of resetting it (#593).
+fn deserialize_hwdec<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Enabled(bool),
+        Mode(String),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Enabled(true) => "auto-copy".into(),
+        Stored::Enabled(false) => "no".into(),
+        Stored::Mode(mode) if matches!(mode.as_str(), "auto" | "auto-copy" | "no") => mode,
+        Stored::Mode(_) => default_hwdec(),
+    })
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let mut sb = HashMap::new();
         for (c, _, _) in crate::api::services::SB_CATEGORIES {
             let a = match *c {
                 "sponsor" | "selfpromo" | "interaction" => "skip",
-                "poi_highlight" | "intro" | "outro" | "preview" | "filler" | "music_offtopic" | "hook" => "show",
+                "poi_highlight" | "intro" | "outro" | "preview" | "filler" | "music_offtopic"
+                | "hook" => "show",
                 _ => "off",
             };
             sb.insert(c.to_string(), a.to_string());
@@ -188,6 +286,7 @@ impl Default for Settings {
             accent: 0xff0033,
             start_page: "home".into(),
             minimize_to_tray: false,
+            start_with_windows: false,
             grid_columns: 0,
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
             region: "US".into(),
@@ -200,6 +299,8 @@ impl Default for Settings {
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,
+            auto_pip: false,
+            scroll_mini_player: true,
             default_quality: 1080,
             codec_pref: "vp9".into(),
             default_speed: 1.0,
@@ -209,10 +310,12 @@ impl Default for Settings {
             autoplay_next: true,
             resume_playback: true,
             volume: 80.0,
-            hwdec: true,
+            hwdec: default_hwdec(),
+            full_resolution: false,
             audio_only: false,
             captions_enabled: false,
             captions_lang: "en".into(),
+            caption_translate: String::new(),
             loop_video: false,
             seek_step: 5.0,
             sponsorblock: true,
@@ -223,9 +326,12 @@ impl Default for Settings {
             annotations: true,
             aspect_mode: "original".into(),
             always_scrollbars: false,
+            middle_click_scroll: false,
+            smooth_scrolling: true,
             dearrow_titles: false,
             dearrow_thumbnails: false,
             ryd: true,
+            hide_home_feed: false,
             hide_shorts: false,
             hide_live: false,
             hide_upcoming: false,
@@ -242,15 +348,22 @@ impl Default for Settings {
             blocked_keywords: Vec::new(),
             blocked_channels: Vec::new(),
             hidden_videos: Vec::new(),
+            hide_button_on_cards: true,
             history_enabled: true,
             search_history_enabled: true,
             check_updates: true,
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,
+            subscription_filter: SubscriptionFilter::All,
             feed_group_by_day: true,
             show_player_title: false,
             eq_preset: "flat".into(),
+            read_ahead: false,
+            picture_preset: "normal".into(),
+            picture_adjust: [0; 4],
+            speed_button: false,
+            picture_button: false,
             normalize_volume: false,
             always_show_tab_bar: false,
             only_youtube_playlists_in_save: false,
@@ -262,7 +375,7 @@ impl Default for Settings {
             download_format: "1080".into(),
             download_name: String::new(),
             external_player: String::new(),
-            ui_scale: 1.0,
+            ui_scale: UI_SCALE_DEFAULT,
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -273,6 +386,7 @@ impl Default for Settings {
             caption_bg_color: 0x000000,
             caption_bg_opacity: 75,
             caption_edge: "outline-shadow".into(),
+            caption_align: "center".into(),
             controls_hide_ms: 2500,
             show_storyboard: true,
             sb_user_id: String::new(),
@@ -282,6 +396,7 @@ impl Default for Settings {
             ipv4_only: true,
             background_play: true,
             independent_tab_playback: false,
+            miniplayer_on_leave: true,
             ambient_mode: true,
             shorts_in_player: false,
             shorts_autoadvance: false,
@@ -294,6 +409,7 @@ impl Default for Settings {
             exit_fullscreen_at_end: true,
             controls_shade: "default".into(),
             double_click_fullscreen: true,
+            video_wheel_volume: false,
             original_audio: true,
             hover_preview: true,
         }
@@ -324,11 +440,15 @@ fn load_settings() -> Settings {
         .filter(|v| v.is_object());
     let raw = from_file.or_else(|| {
         load_setting_json::<serde_json::Value>("settings").map(|v| match v {
-            serde_json::Value::String(t) => serde_json::from_str(&t).unwrap_or(serde_json::Value::Null),
+            serde_json::Value::String(t) => {
+                serde_json::from_str(&t).unwrap_or(serde_json::Value::Null)
+            }
             v => v,
         })
     });
-    let Some(raw) = raw else { return Settings::default() };
+    let Some(raw) = raw else {
+        return Settings::default();
+    };
     let s = settings_from_value(raw);
     // the file is the copy that survives; write it the first time
     if !settings_file().exists() {
@@ -342,8 +462,11 @@ pub(crate) fn settings_from_value(raw: serde_json::Value) -> Settings {
     if let Ok(s) = serde_json::from_value::<Settings>(raw.clone()) {
         return s;
     }
-    let serde_json::Value::Object(stored) = raw else { return Settings::default() };
-    let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(Settings::default()) else {
+    let serde_json::Value::Object(stored) = raw else {
+        return Settings::default();
+    };
+    let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(Settings::default())
+    else {
         return Settings::default();
     };
     for (k, v) in stored {
@@ -370,22 +493,37 @@ fn write_settings_file(s: &Settings) -> Result<()> {
 }
 
 fn normalize_settings(s: &mut Settings) {
-    if !UP_NEXT_THUMBNAIL_SIZES.iter().any(|&(width, _)| width == s.up_next_thumbnail_width) {
+    if !UP_NEXT_THUMBNAIL_SIZES
+        .iter()
+        .any(|&(width, _)| width == s.up_next_thumbnail_width)
+    {
         s.up_next_thumbnail_width = DEFAULT_UP_NEXT_THUMBNAIL_WIDTH;
     }
     const LADDER: [u32; 7] = [144, 240, 360, 480, 720, 1080, 1440];
-    if s.default_quality != 2160 && s.default_quality != 4320 && !LADDER.contains(&s.default_quality) {
-        s.default_quality = LADDER.iter().copied().filter(|l| *l <= s.default_quality.max(144)).max().unwrap_or(1080);
+    if s.default_quality != 2160
+        && s.default_quality != 4320
+        && !LADDER.contains(&s.default_quality)
+    {
+        s.default_quality = LADDER
+            .iter()
+            .copied()
+            .filter(|l| *l <= s.default_quality.max(144))
+            .max()
+            .unwrap_or(1080);
         if s.default_quality < 720 {
             s.default_quality = 1080;
         }
     }
-    s.ui_scale = s.ui_scale.clamp(0.75, 1.5);
+    // a stored 0 means unset; reset to 100% before clamping
     if s.ui_scale == 0.0 {
-        s.ui_scale = 1.0;
+        s.ui_scale = UI_SCALE_DEFAULT;
     }
+    s.ui_scale = s.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
     if let Some(sp) = &mut s.last_speed {
         *sp = sp.clamp(0.1, 5.0);
+    }
+    if !matches!(s.hwdec.as_str(), "auto" | "auto-copy" | "no") {
+        s.hwdec = default_hwdec();
     }
 }
 
@@ -404,7 +542,9 @@ pub(crate) fn history_recording_revision() -> Option<u64> {
         return None;
     }
     let settings = settings_lock().read();
-    settings.history_enabled.then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
+    settings
+        .history_enabled
+        .then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
 }
 
 pub fn update_settings(f: impl FnOnce(&mut Settings)) {
@@ -444,7 +584,14 @@ fn make_private(dir: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             if e.file_type().is_ok_and(|t| t.is_file()) {
-                let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(0o600));
+                // programs kept here stay runnable (#663)
+                let program = e.file_name() == "yt-dlp"
+                    || e.metadata()
+                        .is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
+                let _ = std::fs::set_permissions(
+                    e.path(),
+                    std::fs::Permissions::from_mode(if program { 0o700 } else { 0o600 }),
+                );
             }
         }
     }
@@ -456,6 +603,7 @@ fn make_private(_dir: &std::path::Path) {}
 /// The "Data" folder next to the executable, when a `portable.txt` sits beside it.
 /// (The release zip's `streamtube.portable` only tells the updater how the app
 /// was installed; it doesn't move the profile.)
+#[cfg_attr(test, allow(dead_code))]
 pub fn portable_data_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -484,44 +632,52 @@ pub fn data_dir() -> PathBuf {
         }
         #[cfg(not(test))]
         {
-            // portable mode (#371): with a portable.txt next to the executable, everything
-            // stays in a "Data" folder beside it, so the folder can move between drives
-            // and computers
-            if let Some(d) = portable_data_dir() {
-                let _ = std::fs::create_dir_all(&d);
-                return d;
-            }
-            let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-            let d = base.join("RustTube");
-            // carry over data from previous names (StreamTube, Ferrotube)
-            for old_name in ["StreamTube", "Ferrotube"] {
-                let old = base.join(old_name);
-                if !d.exists() && old.exists() {
-                    let _ = std::fs::rename(&old, &d);
-                    break;
-                }
-            }
-            let _ = std::fs::create_dir_all(&d);
-            make_private(&d);
-            // A -wal/-shm left without its database belongs to some other copy of it;
-            // SQLite would replay it onto whatever database is put there next and
-            // damage it, so drop it before anything opens the database.
-            if !d.join("rusttube.db").exists() {
-                let _ = std::fs::remove_file(d.join("rusttube.db-wal"));
-                let _ = std::fs::remove_file(d.join("rusttube.db-shm"));
-                for prev in ["streamtube.db", "ferrotube.db"] {
-                    if d.join(prev).exists() {
-                        for ext in ["", "-wal", "-shm"] {
-                            let _ = std::fs::rename(d.join(format!("{prev}{ext}")), d.join(format!("rusttube.db{ext}")));
-                        }
-                        break;
-                    }
-                }
-            }
-            d
+            system_data_dir()
         }
     })
     .clone()
+}
+
+#[cfg(not(test))]
+fn system_data_dir() -> PathBuf {
+    // portable mode (#371): with a portable.txt next to the executable, everything
+    // stays in a "Data" folder beside it, so the folder can move between drives
+    // and computers
+    if let Some(d) = portable_data_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        return d;
+    }
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let d = base.join("RustTube");
+    // carry over data from previous names (StreamTube, Ferrotube)
+    for old_name in ["StreamTube", "Ferrotube"] {
+        let old = base.join(old_name);
+        if !d.exists() && old.exists() {
+            let _ = std::fs::rename(&old, &d);
+            break;
+        }
+    }
+    let _ = std::fs::create_dir_all(&d);
+    make_private(&d);
+    // A -wal/-shm left without its database belongs to some other copy of it;
+    // SQLite would replay it onto whatever database is put there next and
+    // damage it, so drop it before anything opens the database.
+    if !d.join("rusttube.db").exists() {
+        let _ = std::fs::remove_file(d.join("rusttube.db-wal"));
+        let _ = std::fs::remove_file(d.join("rusttube.db-shm"));
+        for prev in ["streamtube.db", "ferrotube.db"] {
+            if d.join(prev).exists() {
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = std::fs::rename(
+                        d.join(format!("{prev}{ext}")),
+                        d.join(format!("rusttube.db{ext}")),
+                    );
+                }
+                break;
+            }
+        }
+    }
+    d
 }
 
 const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -548,7 +704,9 @@ fn open_checked(path: &std::path::Path) -> Connection {
     // Another copy of the app has the database open: moving the file away under it
     // would split its writes from ours. Repair at the next start instead.
     if crate::links::other_instance_running() {
-        eprintln!("streamtube: the database failed its check; it is repaired when no other copy is running");
+        eprintln!(
+            "streamtube: the database failed its check; it is repaired when no other copy is running"
+        );
         return conn;
     }
     eprintln!("rusttube: the database failed its check, rebuilding it");
@@ -562,7 +720,8 @@ fn open_checked(path: &std::path::Path) -> Connection {
     drop(conn);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let damaged = path.with_extension(format!("db.damaged-{stamp}"));
-    let side = |base: &std::path::Path, ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
+    let side =
+        |base: &std::path::Path, ext: &str| PathBuf::from(format!("{}{ext}", base.display()));
     let reopen = |why: &str| {
         eprintln!("streamtube: {why}; keeping the database as it is");
         Connection::open(path).expect("open db")
@@ -600,7 +759,10 @@ fn check_says_damaged(result: rusqlite::Result<String>) -> bool {
     match result {
         Ok(r) => r != "ok",
         Err(rusqlite::Error::SqliteFailure(e, _)) => {
-            matches!(e.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            matches!(
+                e.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
         }
         Err(_) => false,
     }
@@ -610,27 +772,41 @@ fn rebuild_into(old: &Connection, fresh: &std::path::Path) -> Result<()> {
     let new = Connection::open(fresh)?;
     new.execute_batch(TABLES)?;
     let tables: Vec<String> = {
-        let mut st = new.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")?;
-        st.query_map([], |r| r.get(0))?.filter_map(Result::ok).collect()
+        let mut st = new.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+        )?;
+        st.query_map([], |r| r.get(0))?
+            .filter_map(Result::ok)
+            .collect()
     };
     new.execute_batch("BEGIN")?;
     for t in tables {
-        let Ok(st) = old.prepare(&format!("SELECT * FROM \"{t}\" LIMIT 0")) else { continue };
+        let Ok(st) = old.prepare(&format!("SELECT * FROM \"{t}\" LIMIT 0")) else {
+            continue;
+        };
         let n = st.column_count();
         let cols: Vec<String> = st.column_names().map(|c| format!("\"{c}\"")).collect();
         drop(st);
         let marks = vec!["?"; n].join(",");
-        let insert = format!("INSERT OR IGNORE INTO \"{t}\"({}) VALUES ({marks})", cols.join(","));
+        let insert = format!(
+            "INSERT OR IGNORE INTO \"{t}\"({}) VALUES ({marks})",
+            cols.join(",")
+        );
         // Walk the table itself in rowid order (not an index: a damaged index points
         // keys at the wrong rows). When a page can't be read, start again a little
         // past the last good row, so one bad page doesn't lose everything after it.
-        let select = format!("SELECT rowid, * FROM \"{t}\" NOT INDEXED WHERE rowid > ?1 ORDER BY rowid");
+        let select =
+            format!("SELECT rowid, * FROM \"{t}\" NOT INDEXED WHERE rowid > ?1 ORDER BY rowid");
         let mut after = i64::MIN;
         let mut skip = 1i64;
         let mut tries = 0;
         while tries < 64 {
-            let Ok(mut st) = old.prepare(&select) else { break };
-            let Ok(mut rows) = st.query([after]) else { break };
+            let Ok(mut st) = old.prepare(&select) else {
+                break;
+            };
+            let Ok(mut rows) = st.query([after]) else {
+                break;
+            };
             let mut progressed = false;
             let finished = loop {
                 match rows.next() {
@@ -638,8 +814,9 @@ fn rebuild_into(old: &Connection, fresh: &std::path::Path) -> Result<()> {
                         let Ok(id) = r.get::<_, i64>(0) else { continue };
                         after = id;
                         progressed = true;
-                        let vals: Vec<rusqlite::types::Value> =
-                            (1..=n).map(|i| r.get(i).unwrap_or(rusqlite::types::Value::Null)).collect();
+                        let vals: Vec<rusqlite::types::Value> = (1..=n)
+                            .map(|i| r.get(i).unwrap_or(rusqlite::types::Value::Null))
+                            .collect();
                         let _ = new.execute(&insert, rusqlite::params_from_iter(vals));
                     }
                     Ok(None) => break true,
@@ -650,7 +827,11 @@ fn rebuild_into(old: &Connection, fresh: &std::path::Path) -> Result<()> {
                 break;
             }
             // jump over the unreadable part, further each time it fails again
-            skip = if progressed { 1 } else { skip.saturating_mul(4) };
+            skip = if progressed {
+                1
+            } else {
+                skip.saturating_mul(4)
+            };
             after = after.saturating_add(skip);
             tries += 1;
         }
@@ -659,23 +840,35 @@ fn rebuild_into(old: &Connection, fresh: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn db() -> &'static Mutex<Connection> {
+pub(crate) fn db() -> &'static Mutex<Connection> {
     static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
     DB.get_or_init(|| {
         let conn = open_checked(&data_dir().join("rusttube.db"));
         // WAL mode is crash-safe with synchronous=NORMAL and avoids an fsync
         // on every 5-second playback progress save.
-        conn.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; {TABLES}"))
+        conn.execute_batch(&format!(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; {TABLES}"
+        ))
         .expect("init db");
         migrate_history_sync(&conn);
         // built-in playlists
         let n: i64 = conn
-            .query_row("SELECT COUNT(*) FROM playlists WHERE protected=1", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM playlists WHERE protected=1",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         if n == 0 {
             let now = crate::api::json::now();
-            let _ = conn.execute("INSERT INTO playlists(name, created_at, protected) VALUES ('Watch later', ?1, 1)", [now]);
-            let _ = conn.execute("INSERT INTO playlists(name, created_at, protected) VALUES ('Favorites', ?1, 1)", [now + 1]);
+            let _ = conn.execute(
+                "INSERT INTO playlists(name, created_at, protected) VALUES ('Watch later', ?1, 1)",
+                [now],
+            );
+            let _ = conn.execute(
+                "INSERT INTO playlists(name, created_at, protected) VALUES ('Favorites', ?1, 1)",
+                [now + 1],
+            );
         }
         Mutex::new(conn)
     })
@@ -738,15 +931,25 @@ pub fn subscriptions() -> Vec<Subscription> {
     let mut st = conn
         .prepare("SELECT channel_id, name, avatar FROM subscriptions ORDER BY name COLLATE NOCASE")
         .unwrap();
-    st.query_map([], |r| Ok(Subscription { channel_id: r.get(0)?, name: r.get(1)?, avatar: r.get(2)? }))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect()
+    st.query_map([], |r| {
+        Ok(Subscription {
+            channel_id: r.get(0)?,
+            name: r.get(1)?,
+            avatar: r.get(2)?,
+        })
+    })
+    .unwrap()
+    .filter_map(Result::ok)
+    .collect()
 }
 
 pub fn is_subscribed(channel_id: &str) -> bool {
     db().lock()
-        .query_row("SELECT 1 FROM subscriptions WHERE channel_id=?1", [channel_id], |_| Ok(()))
+        .query_row(
+            "SELECT 1 FROM subscriptions WHERE channel_id=?1",
+            [channel_id],
+            |_| Ok(()),
+        )
         .optional()
         .ok()
         .flatten()
@@ -764,8 +967,14 @@ pub fn subscribe(channel_id: &str, name: &str, avatar: Option<&str>) {
 
 pub fn unsubscribe(channel_id: &str) {
     let conn = db().lock();
-    let _ = conn.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id]);
+    let _ = conn.execute(
+        "DELETE FROM subscriptions WHERE channel_id=?1",
+        [channel_id],
+    );
+    let _ = conn.execute(
+        "DELETE FROM profile_channels WHERE channel_id=?1",
+        [channel_id],
+    );
     let _ = conn.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id]);
     bump_generation();
 }
@@ -780,22 +989,40 @@ pub struct Profile {
 
 pub fn profiles() -> Vec<Profile> {
     let conn = db().lock();
-    let mut st = conn.prepare("SELECT id, name, color FROM profiles ORDER BY id").unwrap();
+    let mut st = conn
+        .prepare("SELECT id, name, color FROM profiles ORDER BY id")
+        .unwrap();
     let mut ps: Vec<Profile> = st
-        .query_map([], |r| Ok(Profile { id: r.get(0)?, name: r.get(1)?, color: r.get::<_, i64>(2)? as u32, channels: vec![] }))
+        .query_map([], |r| {
+            Ok(Profile {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get::<_, i64>(2)? as u32,
+                channels: vec![],
+            })
+        })
         .unwrap()
         .filter_map(Result::ok)
         .collect();
     for p in ps.iter_mut() {
-        let mut st = conn.prepare("SELECT channel_id FROM profile_channels WHERE profile_id=?1").unwrap();
-        p.channels = st.query_map([p.id], |r| r.get(0)).unwrap().filter_map(Result::ok).collect();
+        let mut st = conn
+            .prepare("SELECT channel_id FROM profile_channels WHERE profile_id=?1")
+            .unwrap();
+        p.channels = st
+            .query_map([p.id], |r| r.get(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
     }
     ps
 }
 
 pub fn create_profile(name: &str, color: u32) -> i64 {
     let conn = db().lock();
-    let _ = conn.execute("INSERT INTO profiles(name, color) VALUES (?1, ?2)", params![name, color as i64]);
+    let _ = conn.execute(
+        "INSERT INTO profiles(name, color) VALUES (?1, ?2)",
+        params![name, color as i64],
+    );
     conn.last_insert_rowid()
 }
 
@@ -808,9 +1035,15 @@ pub fn delete_profile(id: i64) {
 pub fn set_profile_channel(profile_id: i64, channel_id: &str, member: bool) {
     let conn = db().lock();
     let _ = if member {
-        conn.execute("INSERT OR IGNORE INTO profile_channels VALUES (?1, ?2)", params![profile_id, channel_id])
+        conn.execute(
+            "INSERT OR IGNORE INTO profile_channels VALUES (?1, ?2)",
+            params![profile_id, channel_id],
+        )
     } else {
-        conn.execute("DELETE FROM profile_channels WHERE profile_id=?1 AND channel_id=?2", params![profile_id, channel_id])
+        conn.execute(
+            "DELETE FROM profile_channels WHERE profile_id=?1 AND channel_id=?2",
+            params![profile_id, channel_id],
+        )
     };
 }
 
@@ -848,6 +1081,23 @@ pub struct HistoryEntry {
     pub duration: f64,
 }
 
+/// A Short played in the watch page comes back without `is_short`: it stays a Short.
+const HISTORY_ADD: &str = "INSERT INTO history(video_id, json, watched_at) VALUES (?1, ?2, ?3)
+     ON CONFLICT(video_id) DO UPDATE SET watched_at=excluded.watched_at,
+         json=CASE WHEN json_extract(history.json, '$.is_short') THEN json_set(excluded.json, '$.is_short', json('true'))
+              ELSE excluded.json END";
+
+static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Changes whenever the watch history list does, so pages can keep what they read.
+pub fn history_revision() -> u64 {
+    HISTORY_REVISION.load(Ordering::Relaxed)
+}
+
+fn history_changed() {
+    HISTORY_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn history_add(v: &VideoItem) {
     if crate::incognito::active() || !settings_snapshot().history_enabled {
         return;
@@ -856,18 +1106,52 @@ pub fn history_add(v: &VideoItem) {
         let j = serde_json::to_string(v)?;
         let mut conn = db().lock();
         let tx = conn.transaction()?;
+        tx.execute(HISTORY_ADD, params![v.id, j, crate::api::json::now()])?;
         tx.execute(
-            "INSERT INTO history(video_id, json, watched_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(video_id) DO UPDATE SET json=excluded.json, watched_at=excluded.watched_at",
-            params![v.id, j, crate::api::json::now()],
+            "UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0",
+            [&v.id],
         )?;
-        tx.execute("UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0", [&v.id])?;
         tx.commit()?;
+        history_changed();
         Ok(())
     })();
     if let Err(error) = result {
         eprintln!("streamtube: could not save watch history: {error}");
     }
+}
+
+/// Adds an entry from a backup or another app with the time it was watched. The later
+/// of two visits wins, and importing works with history off: the user asked for it.
+pub fn history_import(
+    v: &VideoItem,
+    watched_at: Option<i64>,
+    progress: f64,
+    duration: f64,
+) -> bool {
+    let result = (|| -> Result<()> {
+        let j = serde_json::to_string(v)?;
+        let ok = |n: f64| if n.is_finite() && n > 0.0 { n } else { 0.0 };
+        let mut conn = db().lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO history(video_id, json, watched_at, progress, duration) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(video_id) DO UPDATE SET
+                 progress = CASE WHEN excluded.progress > 0 AND excluded.watched_at >= watched_at THEN excluded.progress ELSE progress END,
+                 duration = CASE WHEN excluded.duration > 0 AND excluded.watched_at >= watched_at THEN excluded.duration ELSE duration END,
+                 watched_at = MAX(watched_at, excluded.watched_at)",
+            params![v.id, j, watched_at.unwrap_or_else(crate::api::json::now), ok(progress), ok(duration)],
+        )?;
+        tx.execute(
+            "UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0",
+            [&v.id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })();
+    if let Err(error) = &result {
+        eprintln!("streamtube: could not import a history entry: {error}");
+    }
+    result.is_ok()
 }
 
 /// Fills in a history entry saved before its details were known (a Short from
@@ -877,7 +1161,9 @@ pub fn history_fill_details(v: &VideoItem) {
     if !settings_snapshot().history_enabled || v.title.is_empty() {
         return;
     }
-    let Ok(j) = serde_json::to_string(v) else { return };
+    let Ok(j) = serde_json::to_string(v) else {
+        return;
+    };
     let conn = db().lock();
     if let Err(error) = conn.execute(
         "UPDATE history SET json=?2 WHERE video_id=?1 AND json_extract(json, '$.title') = ''",
@@ -885,6 +1171,7 @@ pub fn history_fill_details(v: &VideoItem) {
     ) {
         eprintln!("streamtube: could not update watch history: {error}");
     }
+    history_changed();
 }
 
 fn migrate_history_sync(conn: &Connection) {
@@ -897,7 +1184,13 @@ fn migrate_history_sync(conn: &Connection) {
     }
 }
 
-fn write_local_progress(conn: &mut Connection, video_id: &str, progress: f64, duration: f64, now_ms: i64) -> Result<()> {
+fn write_local_progress(
+    conn: &mut Connection,
+    video_id: &str,
+    progress: f64,
+    duration: f64,
+    now_ms: i64,
+) -> Result<()> {
     let tx = conn.transaction()?;
     let updated = tx.execute(
         "UPDATE history SET progress=?2, duration=?3
@@ -919,10 +1212,22 @@ fn write_local_progress(conn: &mut Connection, video_id: &str, progress: f64, du
 }
 
 pub fn history_progress(video_id: &str, progress: f64, duration: f64) {
-    if crate::incognito::active() || !settings_snapshot().history_enabled || !progress.is_finite() || progress < 0.0 || !duration.is_finite() || duration < 0.0 {
+    if crate::incognito::active()
+        || !settings_snapshot().history_enabled
+        || !progress.is_finite()
+        || progress < 0.0
+        || !duration.is_finite()
+        || duration < 0.0
+    {
         return;
     }
-    let result = write_local_progress(&mut db().lock(), video_id, progress, duration, chrono::Utc::now().timestamp_millis());
+    let result = write_local_progress(
+        &mut db().lock(),
+        video_id,
+        progress,
+        duration,
+        chrono::Utc::now().timestamp_millis(),
+    );
     if let Err(error) = result {
         eprintln!("streamtube: could not save playback position: {error}");
     }
@@ -937,18 +1242,29 @@ pub fn history_progress_queued(video_id: &str, progress: f64, duration: f64, wai
     static WORKER: OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> = OnceLock::new();
     let tx = WORKER.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let _ = std::thread::Builder::new().name("history-progress".into()).spawn(move || {
-            for (id, p, d, done) in rx {
-                history_progress(&id, p, d);
-                if let Some(done) = done {
-                    let _ = done.send(());
+        let _ = std::thread::Builder::new()
+            .name("history-progress".into())
+            .spawn(move || {
+                for (id, p, d, done) in rx {
+                    history_progress(&id, p, d);
+                    if let Some(done) = done {
+                        let _ = done.send(());
+                    }
                 }
-            }
-        });
+            });
         Mutex::new(tx)
     });
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    if tx.lock().send((video_id.to_string(), progress, duration, wait.then_some(done_tx))).is_err() {
+    if tx
+        .lock()
+        .send((
+            video_id.to_string(),
+            progress,
+            duration,
+            wait.then_some(done_tx),
+        ))
+        .is_err()
+    {
         history_progress(video_id, progress, duration);
         return;
     }
@@ -960,11 +1276,18 @@ pub fn history_progress_queued(video_id: &str, progress: f64, duration: f64, wai
 pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
     let conn = db().lock();
     let mut st = conn
-        .prepare("SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC")
+        .prepare(
+            "SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC",
+        )
         .unwrap();
     let q = query.to_lowercase();
     st.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, f64>(2)?,
+            r.get::<_, f64>(3)?,
+        ))
     })
     .unwrap()
     .filter_map(Result::ok)
@@ -973,21 +1296,50 @@ pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
         // entries saved before names were kept on one line
         crate::api::json::one_line(&mut v.title);
         crate::api::json::one_line(&mut v.channel_name);
-        Some(HistoryEntry { video: v, watched_at: t, progress: p, duration: d })
+        Some(HistoryEntry {
+            video: v,
+            watched_at: t,
+            progress: p,
+            duration: d,
+        })
     })
-    .filter(|h| q.is_empty() || h.video.title.to_lowercase().contains(&q) || h.video.channel_name.to_lowercase().contains(&q))
+    .filter(|h| {
+        q.is_empty()
+            || h.video.title.to_lowercase().contains(&q)
+            || h.video.channel_name.to_lowercase().contains(&q)
+    })
     .take(limit)
     .collect()
+}
+
+/// The videos the watch history has saved as Shorts.
+pub fn history_short_ids() -> std::collections::HashSet<String> {
+    let conn = db().lock();
+    let Ok(mut st) =
+        conn.prepare("SELECT video_id FROM history WHERE json_extract(json, '$.is_short')")
+    else {
+        return Default::default();
+    };
+    st.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
 }
 
 /// video_id -> (progress, duration)
 pub fn progress_map() -> HashMap<String, (f64, f64)> {
     let conn = db().lock();
-    let mut st = conn.prepare("SELECT video_id, progress, duration FROM history").unwrap();
-    st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect()
+    let mut st = conn
+        .prepare("SELECT video_id, progress, duration FROM history")
+        .unwrap();
+    st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            (r.get::<_, f64>(1)?, r.get::<_, f64>(2)?),
+        ))
+    })
+    .unwrap()
+    .filter_map(Result::ok)
+    .collect()
 }
 
 /// A video counts as watched once 90% of its length has played. A video with
@@ -1003,15 +1355,20 @@ pub fn watched_ids() -> HashSet<String> {
     let mut st = conn
         .prepare("SELECT video_id FROM history WHERE duration > 0 AND progress >= duration * 0.9")
         .unwrap();
-    st.query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(Result::ok).collect()
+    st.query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect()
 }
 
 pub fn playback_position(video_id: &str) -> Option<(f64, f64)> {
-    db().lock().query_row(
-        "SELECT progress, duration FROM history WHERE video_id=?1",
-        [video_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).ok()
+    db().lock()
+        .query_row(
+            "SELECT progress, duration FROM history WHERE video_id=?1",
+            [video_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()
 }
 
 pub fn resume_position(video_id: &str) -> Option<f64> {
@@ -1033,7 +1390,16 @@ pub fn history_merge_remote(
     if history_recording_revision() != Some(recording_revision) {
         return Ok(());
     }
-    merge_remote_history(&mut db().lock(), &account.to_string(), entries, protected_video, requested_at, offset)
+    merge_remote_history(
+        &mut db().lock(),
+        &account.to_string(),
+        entries,
+        protected_video,
+        requested_at,
+        offset,
+    )?;
+    history_changed();
+    Ok(())
 }
 
 fn merge_remote_history(
@@ -1072,7 +1438,15 @@ fn merge_remote_history(
             if Some(id) == protected_video {
                 continue;
             }
-            let (observed_account, previous_remote, local_at, removed, local_min, local_max, remote_observed_at): (
+            let (
+                observed_account,
+                previous_remote,
+                local_at,
+                removed,
+                local_min,
+                local_max,
+                remote_observed_at,
+            ): (
                 Option<String>,
                 Option<f64>,
                 i64,
@@ -1082,7 +1456,15 @@ fn merge_remote_history(
                 i64,
             ) = state
                 .query_row([id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
                 })
                 .optional()?
                 .unwrap_or_default();
@@ -1093,8 +1475,13 @@ fn merge_remote_history(
             let same_account = observed_account.as_deref() == Some(account);
             let previous_remote = previous_remote.filter(|_| same_account);
             let remote_observed_at = if same_account { remote_observed_at } else { 0 };
-            let remote_changed = entry.progress.zip(previous_remote)
-                .is_some_and(|(remote, previous)| (remote.seconds - previous).abs() >= remote.precision);
+            let remote_changed =
+                entry
+                    .progress
+                    .zip(previous_remote)
+                    .is_some_and(|(remote, previous)| {
+                        (remote.seconds - previous).abs() >= remote.precision
+                    });
             let still_removed = removed && !remote_changed;
 
             // Watchtime pings from this device can show up in YouTube's history
@@ -1102,21 +1489,27 @@ fn merge_remote_history(
             // those echoes for playback on another device.
             let settled_echo_window = remote_observed_at > local_at
                 && requested_at.saturating_sub(local_at) >= LOCAL_ECHO_WINDOW_MS;
-            let local_echo = entry.progress.zip(local_progress).is_some_and(|(remote, position)| {
-                if settled_echo_window {
-                    return false;
-                }
-                let Some((min, max)) = local_min.zip(local_max) else {
-                    return false;
-                };
-                let margin = remote.precision.max(LOCAL_ECHO_MARGIN_SECS);
-                let in_local_range = remote.seconds >= (min - margin).max(0.0)
-                    && remote.seconds <= max + remote.precision;
-                let catching_up = previous_remote.is_some_and(|prev| {
-                    prev < position && remote.seconds >= prev && remote.seconds <= position + remote.precision
-                });
-                in_local_range || catching_up
-            });
+            let local_echo =
+                entry
+                    .progress
+                    .zip(local_progress)
+                    .is_some_and(|(remote, position)| {
+                        if settled_echo_window {
+                            return false;
+                        }
+                        let Some((min, max)) = local_min.zip(local_max) else {
+                            return false;
+                        };
+                        let margin = remote.precision.max(LOCAL_ECHO_MARGIN_SECS);
+                        let in_local_range = remote.seconds >= (min - margin).max(0.0)
+                            && remote.seconds <= max + remote.precision;
+                        let catching_up = previous_remote.is_some_and(|prev| {
+                            prev < position
+                                && remote.seconds >= prev
+                                && remote.seconds <= position + remote.precision
+                        });
+                        in_local_range || catching_up
+                    });
 
             let accepted = (!still_removed).then_some(()).and_then(|()| {
                 entry.progress.filter(|remote| {
@@ -1131,17 +1524,32 @@ fn merge_remote_history(
                 })
             });
 
-            let converged = entry.progress.zip(local_progress).is_some_and(|(remote, position)| {
-                (remote.seconds - position).abs() < remote.precision
-            });
+            let converged = entry
+                .progress
+                .zip(local_progress)
+                .is_some_and(|(remote, position)| {
+                    (remote.seconds - position).abs() < remote.precision
+                });
             let (next_min, next_max) = if accepted.is_some() || converged || settled_echo_window {
                 (None, None)
             } else {
                 (local_min, local_max)
             };
             let observation = entry.progress.map(|p| p.seconds).or(previous_remote);
-            let next_observed_at = if entry.progress.is_some() { requested_at } else { remote_observed_at };
-            observe.execute(params![id, account, observation, still_removed, next_min, next_max, next_observed_at])?;
+            let next_observed_at = if entry.progress.is_some() {
+                requested_at
+            } else {
+                remote_observed_at
+            };
+            observe.execute(params![
+                id,
+                account,
+                observation,
+                still_removed,
+                next_min,
+                next_max,
+                next_observed_at
+            ])?;
             if still_removed {
                 continue;
             }
@@ -1149,7 +1557,13 @@ fn merge_remote_history(
             let duration = entry.video.duration_secs.unwrap_or(0) as f64;
             // History responses are ordered but don't give a per-video date.
             let watched_at = requested_at / 1000 - (offset + index) as i64;
-            save.execute(params![id, json, watched_at, accepted.map(|p| p.seconds), duration])?;
+            save.execute(params![
+                id,
+                json,
+                watched_at,
+                accepted.map(|p| p.seconds),
+                duration
+            ])?;
         }
     }
     tx.commit()?;
@@ -1172,6 +1586,7 @@ pub(crate) fn try_history_remove(video_id: &str) -> Result<()> {
     )?;
     tx.execute("DELETE FROM history WHERE video_id=?1", [video_id])?;
     tx.commit()?;
+    history_changed();
     Ok(())
 }
 
@@ -1187,6 +1602,7 @@ pub fn history_clear() {
         )?;
         tx.execute("DELETE FROM history", [])?;
         tx.commit()?;
+        history_changed();
         Ok(())
     })();
     if let Err(error) = result {
@@ -1204,15 +1620,63 @@ mod history_merge_tests {
 
     fn entry(seconds: Option<f64>) -> Entry {
         Entry {
-            video: VideoItem { id: VIDEO_ID.into(), duration_secs: Some(600), ..Default::default() },
-            progress: seconds.map(|seconds| Position { seconds, precision: 1.0 }),
+            video: VideoItem {
+                id: VIDEO_ID.into(),
+                duration_secs: Some(600),
+                ..Default::default()
+            },
+            progress: seconds.map(|seconds| Position {
+                seconds,
+                precision: 1.0,
+            }),
             removal_token: None,
+            day: None,
         }
     }
 
     fn progress(conn: &Connection) -> Option<f64> {
-        conn.query_row("SELECT progress FROM history WHERE video_id=?1", [VIDEO_ID], |row| row.get(0))
-            .optional().unwrap()
+        conn.query_row(
+            "SELECT progress FROM history WHERE video_id=?1",
+            [VIDEO_ID],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_short_watched_again_in_the_watch_page_stays_a_short() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        let add = |v: &VideoItem, at: i64| {
+            conn.execute(
+                HISTORY_ADD,
+                params![v.id, serde_json::to_string(v).unwrap(), at],
+            )
+            .unwrap()
+        };
+        let short = VideoItem {
+            id: VIDEO_ID.into(),
+            is_short: true,
+            ..Default::default()
+        };
+        add(&short, 1);
+        add(
+            &VideoItem {
+                title: "Full details".into(),
+                is_short: false,
+                ..short.clone()
+            },
+            2,
+        );
+        let (json, at): (String, i64) = conn
+            .query_row("SELECT json, watched_at FROM history", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let saved: VideoItem = serde_json::from_str(&json).unwrap();
+        assert!(saved.is_short);
+        assert_eq!((saved.title.as_str(), at), ("Full details", 2));
     }
 
     #[test]
@@ -1225,7 +1689,15 @@ mod history_merge_tests {
         merge_remote_history(&mut conn, "web", &[entry(None)], None, NOW + 60_000, 0).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            None,
+            NOW + 120_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1233,17 +1705,49 @@ mod history_merge_tests {
     fn first_observation_and_in_flight_refresh_keep_local_progress() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        conn.execute("INSERT INTO history VALUES (?1, '{}', 123, 300, 600)", [VIDEO_ID]).unwrap();
+        conn.execute(
+            "INSERT INTO history VALUES (?1, '{}', 123, 300, 600)",
+            [VIDEO_ID],
+        )
+        .unwrap();
         merge_remote_history(&mut conn, "web", &[entry(Some(450.0))], None, NOW, 0).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        conn.execute("UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2", params![NOW + 61_000, VIDEO_ID]).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 60_000, 0).unwrap();
+        conn.execute(
+            "UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2",
+            params![NOW + 61_000, VIDEO_ID],
+        )
+        .unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            None,
+            NOW + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], Some(VIDEO_ID), NOW + 120_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            Some(VIDEO_ID),
+            NOW + 120_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(300.0));
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            None,
+            NOW + 120_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1253,11 +1757,28 @@ mod history_merge_tests {
         conn.execute_batch(TABLES).unwrap();
         merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, 0).unwrap();
         conn.execute("DELETE FROM history", []).unwrap();
-        conn.execute("UPDATE history_sync SET removed=1", []).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW + 60_000, 0).unwrap();
+        conn.execute("UPDATE history_sync SET removed=1", [])
+            .unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(300.0))],
+            None,
+            NOW + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), None);
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            None,
+            NOW + 120_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1266,11 +1787,35 @@ mod history_merge_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
         merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, 0).unwrap();
-        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "another-account",
+            &[entry(Some(450.0))],
+            None,
+            NOW + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(300.0));
-        conn.execute("UPDATE history SET progress=0 WHERE video_id=?1", [VIDEO_ID]).unwrap();
-        conn.execute("UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2", params![NOW + 65_000, VIDEO_ID]).unwrap();
-        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 120_000, 0).unwrap();
+        conn.execute(
+            "UPDATE history SET progress=0 WHERE video_id=?1",
+            [VIDEO_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2",
+            params![NOW + 65_000, VIDEO_ID],
+        )
+        .unwrap();
+        merge_remote_history(
+            &mut conn,
+            "another-account",
+            &[entry(Some(450.0))],
+            None,
+            NOW + 120_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(0.0));
     }
 
@@ -1287,10 +1832,26 @@ mod history_merge_tests {
 
         // After the 30s grace period, YouTube first reflects an older ping (420s),
         // then catches up to 595s (shifted back a few seconds). Neither should rewind.
-        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(420.0))],
+            None,
+            NOW + 70_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(595.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(595.0))],
+            None,
+            NOW + 130_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(600.0));
     }
 
@@ -1298,15 +1859,35 @@ mod history_merge_tests {
     fn new_video_across_multiple_pauses_ignores_delayed_remote_echoes() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        conn.execute("INSERT INTO history VALUES (?1, '{}', 123, 0, 600)", [VIDEO_ID]).unwrap();
+        conn.execute(
+            "INSERT INTO history VALUES (?1, '{}', 123, 0, 600)",
+            [VIDEO_ID],
+        )
+        .unwrap();
 
         write_local_progress(&mut conn, VIDEO_ID, 10.0, 600.0, NOW).unwrap();
         write_local_progress(&mut conn, VIDEO_ID, 120.0, 600.0, NOW + 5_000).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(90.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(90.0))],
+            None,
+            NOW + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(120.0));
 
         write_local_progress(&mut conn, VIDEO_ID, 300.0, 600.0, NOW + 70_000).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(240.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(240.0))],
+            None,
+            NOW + 130_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(300.0));
     }
 
@@ -1320,11 +1901,27 @@ mod history_merge_tests {
         write_local_progress(&mut conn, VIDEO_ID, 600.0, 1200.0, NOW + 12_000).unwrap();
 
         // Echo of the earlier 630s ping must not push the paused player forward.
-        merge_remote_history(&mut conn, "web", &[entry(Some(630.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(630.0))],
+            None,
+            NOW + 70_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
         // Watching further on another device (900s) is accepted immediately.
-        merge_remote_history(&mut conn, "web", &[entry(Some(900.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(900.0))],
+            None,
+            NOW + 130_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(900.0));
     }
 
@@ -1338,11 +1935,27 @@ mod history_merge_tests {
         write_local_progress(&mut conn, VIDEO_ID, 150.0, 600.0, NOW + 10_000).unwrap();
 
         // Delayed echo of our local watch between 100s and 150s must not rewind.
-        merge_remote_history(&mut conn, "web", &[entry(Some(130.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(130.0))],
+            None,
+            NOW + 70_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(150.0));
 
         // Watching ahead on another device to 400s is accepted.
-        merge_remote_history(&mut conn, "web", &[entry(Some(400.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(400.0))],
+            None,
+            NOW + 130_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(400.0));
     }
 
@@ -1358,12 +1971,28 @@ mod history_merge_tests {
         // Two hours pass with no sync (e.g., app closed): the first sync seeing a stale
         // 420s echo still must not overwrite local progress.
         let two_hours = 2 * 60 * 60 * 1000;
-        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + two_hours, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(420.0))],
+            None,
+            NOW + two_hours,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
         // Once the server state has been observed and the echo window has elapsed,
         // a genuine restart on another device (80s) is accepted.
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + two_hours + 60_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(80.0))],
+            None,
+            NOW + two_hours + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1374,14 +2003,30 @@ mod history_merge_tests {
             "CREATE TABLE history (video_id TEXT PRIMARY KEY, json TEXT NOT NULL, watched_at INTEGER NOT NULL, progress REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0);
              CREATE TABLE history_sync (video_id TEXT PRIMARY KEY, account TEXT, remote_progress REAL, local_updated_at INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0);",
         ).unwrap();
-        conn.execute("INSERT INTO history VALUES (?1, '{}', 123, 60, 600)", [VIDEO_ID]).unwrap();
-        conn.execute("INSERT INTO history_sync VALUES (?1, 'web', 60, 0, 0)", [VIDEO_ID]).unwrap();
+        conn.execute(
+            "INSERT INTO history VALUES (?1, '{}', 123, 60, 600)",
+            [VIDEO_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO history_sync VALUES (?1, 'web', 60, 0, 0)",
+            [VIDEO_ID],
+        )
+        .unwrap();
 
         migrate_history_sync(&conn);
         migrate_history_sync(&conn);
 
         write_local_progress(&mut conn, VIDEO_ID, 300.0, 600.0, NOW).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(180.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(
+            &mut conn,
+            "web",
+            &[entry(Some(180.0))],
+            None,
+            NOW + 60_000,
+            0,
+        )
+        .unwrap();
         assert_eq!(progress(&conn), Some(300.0));
     }
 }
@@ -1389,7 +2034,10 @@ mod history_merge_tests {
 // ───────────────────────── search history ─────────────────────────
 
 pub fn search_history_add(q: &str) {
-    if crate::incognito::active() || !settings_snapshot().search_history_enabled || q.trim().is_empty() {
+    if crate::incognito::active()
+        || !settings_snapshot().search_history_enabled
+        || q.trim().is_empty()
+    {
         return;
     }
     let _ = db().lock().execute(
@@ -1403,23 +2051,37 @@ pub fn search_history(prefix: &str, limit: usize) -> Vec<String> {
     let mut st = conn
         .prepare("SELECT query FROM search_history WHERE query LIKE ?1 ORDER BY at DESC LIMIT ?2")
         .unwrap();
-    st.query_map(params![format!("{}%", prefix.replace('%', "")), limit as i64], |r| r.get(0))
-        .unwrap()
-        .filter_map(Result::ok)
-        .collect()
+    st.query_map(
+        params![format!("{}%", prefix.replace('%', "")), limit as i64],
+        |r| r.get(0),
+    )
+    .unwrap()
+    .filter_map(Result::ok)
+    .collect()
 }
 
 /// Adds searches made on other devices without moving existing entries;
 /// `at` is when they should sort (older than anything searched here).
 pub fn search_history_merge_remote(q: &str, at: i64) -> bool {
-    if crate::incognito::active() || !settings_snapshot().search_history_enabled || q.trim().is_empty() {
+    if crate::incognito::active()
+        || !settings_snapshot().search_history_enabled
+        || q.trim().is_empty()
+    {
         return false;
     }
-    db().lock().execute("INSERT OR IGNORE INTO search_history VALUES (?1, ?2)", params![q.trim(), at]).map(|n| n > 0).unwrap_or(false)
+    db().lock()
+        .execute(
+            "INSERT OR IGNORE INTO search_history VALUES (?1, ?2)",
+            params![q.trim(), at],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
 }
 
 pub fn search_history_remove(q: &str) {
-    let _ = db().lock().execute("DELETE FROM search_history WHERE query=?1", [q]);
+    let _ = db()
+        .lock()
+        .execute("DELETE FROM search_history WHERE query=?1", [q]);
 }
 
 pub fn search_history_clear() {
@@ -1453,7 +2115,9 @@ pub fn playlists() -> Vec<LocalPlaylist> {
             name: r.get(1)?,
             protected: r.get::<_, i64>(2)? != 0,
             count: r.get::<_, i64>(3)? as usize,
-            thumbnail: j.and_then(|j| serde_json::from_str::<VideoItem>(&j).ok()).map(|v| v.thumbnail),
+            thumbnail: j
+                .and_then(|j| serde_json::from_str::<VideoItem>(&j).ok())
+                .map(|v| v.thumbnail),
         })
     })
     .unwrap()
@@ -1473,7 +2137,10 @@ pub fn playlist_create(name: &str) -> i64 {
 }
 
 pub fn playlist_rename(id: i64, name: &str) {
-    let _ = db().lock().execute("UPDATE playlists SET name=?2 WHERE id=?1", params![id, name]);
+    let _ = db().lock().execute(
+        "UPDATE playlists SET name=?2 WHERE id=?1",
+        params![id, name],
+    );
     bump_generation();
 }
 
@@ -1499,7 +2166,11 @@ pub fn playlist_items(id: i64) -> Vec<VideoItem> {
 pub fn playlist_add(id: i64, v: &VideoItem) {
     let conn = db().lock();
     let pos: i64 = conn
-        .query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id=?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id=?1",
+            [id],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     if let Ok(j) = serde_json::to_string(v) {
         let _ = conn.execute(
@@ -1532,7 +2203,9 @@ pub fn playlist_contains(id: i64, video_id: &str) -> bool {
 /// Moves an item up (-1) or down (+1).
 pub fn playlist_move(id: i64, video_id: &str, delta: i64) {
     let items = playlist_items(id);
-    let Some(idx) = items.iter().position(|v| v.id == video_id) else { return };
+    let Some(idx) = items.iter().position(|v| v.id == video_id) else {
+        return;
+    };
     let target = idx as i64 + delta;
     if target < 0 || target >= items.len() as i64 {
         return;
@@ -1550,7 +2223,9 @@ pub fn playlist_move(id: i64, video_id: &str, delta: i64) {
 
 pub fn saved_playlists() -> Vec<crate::api::types::PlaylistItem> {
     let conn = db().lock();
-    let mut st = conn.prepare("SELECT json FROM saved_playlists ORDER BY added_at DESC").unwrap();
+    let mut st = conn
+        .prepare("SELECT json FROM saved_playlists ORDER BY added_at DESC")
+        .unwrap();
     st.query_map([], |r| r.get::<_, String>(0))
         .unwrap()
         .filter_map(Result::ok)
@@ -1563,7 +2238,11 @@ pub fn save_playlist(p: &crate::api::types::PlaylistItem, save: bool) {
     let _ = if save {
         conn.execute(
             "INSERT OR REPLACE INTO saved_playlists VALUES (?1, ?2, ?3)",
-            params![p.id, serde_json::to_string(p).unwrap_or_default(), crate::api::json::now()],
+            params![
+                p.id,
+                serde_json::to_string(p).unwrap_or_default(),
+                crate::api::json::now()
+            ],
         )
     } else {
         conn.execute("DELETE FROM saved_playlists WHERE playlist_id=?1", [&p.id])
@@ -1572,7 +2251,11 @@ pub fn save_playlist(p: &crate::api::types::PlaylistItem, save: bool) {
 
 pub fn is_playlist_saved(id: &str) -> bool {
     db().lock()
-        .query_row("SELECT 1 FROM saved_playlists WHERE playlist_id=?1", [id], |_| Ok(()))
+        .query_row(
+            "SELECT 1 FROM saved_playlists WHERE playlist_id=?1",
+            [id],
+            |_| Ok(()),
+        )
         .optional()
         .ok()
         .flatten()
@@ -1586,7 +2269,11 @@ pub fn channel_speed(channel_id: &str) -> Option<f64> {
         return None;
     }
     db().lock()
-        .query_row("SELECT speed FROM channel_speed WHERE channel_id=?1", [channel_id], |r| r.get(0))
+        .query_row(
+            "SELECT speed FROM channel_speed WHERE channel_id=?1",
+            [channel_id],
+            |r| r.get(0),
+        )
         .optional()
         .ok()
         .flatten()
@@ -1607,7 +2294,10 @@ pub fn speed_reset_available(channel_id: &str) -> bool {
 }
 
 pub fn clear_channel_speed(channel_id: &str) {
-    let _ = db().lock().execute("DELETE FROM channel_speed WHERE channel_id=?1", [channel_id]);
+    let _ = db().lock().execute(
+        "DELETE FROM channel_speed WHERE channel_id=?1",
+        [channel_id],
+    );
 }
 
 // ───────────────────────── content filter ─────────────────────────
@@ -1630,17 +2320,26 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
         return true;
     }
     if let Some(cid) = &v.channel_id {
-        if s.blocked_channels.iter().any(|(id, _)| id == cid) {
+        if is_blocked_channel(cid, s) {
             return true;
         }
     }
     if !s.blocked_keywords.is_empty() {
         let t = v.title.to_lowercase();
-        if s.blocked_keywords.iter().any(|k| !k.trim().is_empty() && t.contains(&k.trim().to_lowercase())) {
+        if s.blocked_keywords
+            .iter()
+            .any(|k| !k.trim().is_empty() && t.contains(&k.trim().to_lowercase()))
+        {
             return true;
         }
     }
     false
+}
+
+/// Whether "Block channel" was used on this channel: its cards leave the feed
+/// and the search results, the way its videos do.
+pub fn is_blocked_channel(channel_id: &str, s: &Settings) -> bool {
+    s.blocked_channels.iter().any(|(id, _)| id == channel_id)
 }
 
 /// Local like state of a video: 1 liked, -1 disliked, 0 none.
@@ -1648,7 +2347,9 @@ pub fn rating(video_id: &str) -> i8 {
     if crate::incognito::active() {
         return 0;
     }
-    kv_get(&format!("rating:{video_id}")).and_then(|s| s.parse().ok()).unwrap_or(0)
+    kv_get(&format!("rating:{video_id}"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
 }
 
 pub fn set_rating(video_id: &str, r: i8) {
@@ -1660,7 +2361,42 @@ pub fn set_rating(video_id: &str, r: i8) {
 
 #[cfg(test)]
 mod settings_tests {
+    #[test]
+    fn hide_home_feed_is_opt_in() {
+        assert!(!settings_from_value(serde_json::json!({})).hide_home_feed);
+        let settings = Settings {
+            hide_home_feed: true,
+            ..Settings::default()
+        };
+        assert!(settings_from_value(serde_json::to_value(settings).unwrap()).hide_home_feed);
+    }
+
     use super::*;
+
+    #[test]
+    fn ui_scale_step_snaps_to_grid_and_clamps() {
+        assert_eq!(ui_scale_step(1.0, 1), 1.05);
+        assert_eq!(ui_scale_step(1.0, -1), 0.95);
+        assert_eq!(ui_scale_step(1.0, 0), 1.0);
+        assert_eq!(ui_scale_step(1.02, 1), 1.05);
+        assert_eq!(ui_scale_step(1.02, -1), 0.95);
+        assert_eq!(ui_scale_step(1.5, 1), UI_SCALE_MAX);
+        assert_eq!(ui_scale_step(0.5, -1), UI_SCALE_MIN);
+        assert_eq!(ui_scale_step(1.0, 100), UI_SCALE_MAX);
+        assert_eq!(ui_scale_step(1.0, -100), UI_SCALE_MIN);
+    }
+
+    #[test]
+    fn ui_scale_defaults_to_100_percent_and_clamps_to_50_150() {
+        let s = settings_from_value(serde_json::json!({}));
+        assert_eq!(s.ui_scale, UI_SCALE_DEFAULT);
+        let mut lo = settings_from_value(serde_json::json!({ "ui_scale": 0.1 }));
+        normalize_settings(&mut lo);
+        assert_eq!(lo.ui_scale, UI_SCALE_MIN);
+        let mut hi = settings_from_value(serde_json::json!({ "ui_scale": 9.0 }));
+        normalize_settings(&mut hi);
+        assert_eq!(hi.ui_scale, UI_SCALE_MAX);
+    }
 
     #[test]
     fn theater_settings_round_trip_and_default_to_off() {
@@ -1668,11 +2404,66 @@ mod settings_tests {
         assert!(!old.theater_mode);
         assert!(!old.theater_full_height);
 
-        let enabled = Settings { theater_mode: true, theater_full_height: true, ..old };
+        let enabled = Settings {
+            theater_mode: true,
+            theater_full_height: true,
+            ..old
+        };
         let saved = serde_json::to_value(enabled).unwrap();
         let restored = settings_from_value(saved);
         assert!(restored.theater_mode);
         assert!(restored.theater_full_height);
+    }
+
+    #[test]
+    fn a_blocked_channel_is_found_by_its_id() {
+        let s = Settings {
+            blocked_channels: vec![("UCa".into(), "A channel".into())],
+            ..Settings::default()
+        };
+        assert!(is_blocked_channel("UCa", &s));
+        assert!(!is_blocked_channel("UCb", &s));
+        assert!(!is_blocked_channel("UCa", &Settings::default()));
+    }
+
+    #[test]
+    fn miniplayer_on_leave_defaults_to_on_and_round_trips() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(old.miniplayer_on_leave);
+
+        let off = Settings {
+            miniplayer_on_leave: false,
+            ..old
+        };
+        let restored = settings_from_value(serde_json::to_value(off).unwrap());
+        assert!(!restored.miniplayer_on_leave);
+    }
+
+    #[test]
+    fn hardware_decoding_keeps_the_old_boolean_and_new_modes() {
+        assert_eq!(
+            settings_from_value(serde_json::json!({})).hwdec,
+            "auto-copy"
+        );
+        assert_eq!(
+            settings_from_value(serde_json::json!({"hwdec": true})).hwdec,
+            "auto-copy"
+        );
+        assert_eq!(
+            settings_from_value(serde_json::json!({"hwdec": false})).hwdec,
+            "no"
+        );
+        assert_eq!(
+            settings_from_value(serde_json::json!({"hwdec": "auto"})).hwdec,
+            "auto"
+        );
+        assert_eq!(
+            settings_from_value(serde_json::json!({"hwdec": "bogus"})).hwdec,
+            "auto-copy"
+        );
+        assert_eq!(hwdec_value("auto"), "auto");
+        assert_eq!(hwdec_value("no"), "no");
+        assert_eq!(hwdec_value("bogus"), "auto-copy");
     }
 
     #[test]
@@ -1693,6 +2484,17 @@ mod settings_tests {
     }
 
     #[test]
+    fn video_wheel_volume_is_opt_in() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(!old.video_wheel_volume);
+        let enabled = Settings {
+            video_wheel_volume: true,
+            ..old
+        };
+        assert!(settings_from_value(serde_json::to_value(enabled).unwrap()).video_wheel_volume);
+    }
+
+    #[test]
     fn damaged_database_is_rebuilt() {
         let dir = std::env::temp_dir().join(format!("st-rebuild-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1702,9 +2504,17 @@ mod settings_tests {
             let c = Connection::open(&path).unwrap();
             c.execute_batch(TABLES).unwrap();
             for i in 0..300 {
-                c.execute("INSERT INTO kv VALUES (?1, ?2)", params![format!("k{i}"), "x".repeat(200)]).unwrap();
+                c.execute(
+                    "INSERT INTO kv VALUES (?1, ?2)",
+                    params![format!("k{i}"), "x".repeat(200)],
+                )
+                .unwrap();
             }
-            c.execute("INSERT INTO subscriptions VALUES ('UC1', 'One', NULL, 1)", []).unwrap();
+            c.execute(
+                "INSERT INTO subscriptions VALUES ('UC1', 'One', NULL, 1)",
+                [],
+            )
+            .unwrap();
         }
         // scribble over a page in the middle of the file, as a damaged write would
         {
@@ -1715,11 +2525,18 @@ mod settings_tests {
             f.write_all(&[0xAB; 64]).unwrap();
         }
         let c = open_checked(&path);
-        let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        let ok: String = c
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(ok, "ok");
-        let n: i64 = c.query_row("SELECT COUNT(*) FROM kv", [], |r| r.get(0)).unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM kv", [], |r| r.get(0))
+            .unwrap();
         assert!(n > 100, "kept {n} rows");
-        let damaged = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().contains("damaged"));
+        let damaged = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().contains("damaged"));
         assert!(damaged, "the damaged file is kept");
         drop(c);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1727,7 +2544,12 @@ mod settings_tests {
 
     #[test]
     fn a_check_that_could_not_run_is_not_damage() {
-        let fail = |code| Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None));
+        let fail = |code| {
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ))
+        };
         assert!(!check_says_damaged(Ok("ok".into())));
         assert!(check_says_damaged(Ok("*** in database main ***".into())));
         assert!(check_says_damaged(fail(rusqlite::ffi::SQLITE_CORRUPT)));
@@ -1747,19 +2569,32 @@ mod settings_tests {
         let path = dir.join("streamtube.db");
         {
             let c = Connection::open(live.join("streamtube.db")).unwrap();
-            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
+            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+                .unwrap();
             c.execute_batch(TABLES).unwrap();
             c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
             for i in 0..300 {
-                c.execute("INSERT INTO kv VALUES (?1, ?2)", params![format!("k{i}"), "x".repeat(200)]).unwrap();
+                c.execute(
+                    "INSERT INTO kv VALUES (?1, ?2)",
+                    params![format!("k{i}"), "x".repeat(200)],
+                )
+                .unwrap();
             }
             c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
             for i in 0..50 {
-                c.execute("INSERT INTO history(video_id, json, watched_at) VALUES (?1, '{}', ?2)", params![format!("v{i}"), i]).unwrap();
+                c.execute(
+                    "INSERT INTO history(video_id, json, watched_at) VALUES (?1, '{}', ?2)",
+                    params![format!("v{i}"), i],
+                )
+                .unwrap();
             }
             // copy the files as they are on disk while the connection still has them open
             for ext in ["", "-wal"] {
-                std::fs::copy(live.join(format!("streamtube.db{ext}")), dir.join(format!("streamtube.db{ext}"))).unwrap();
+                std::fs::copy(
+                    live.join(format!("streamtube.db{ext}")),
+                    dir.join(format!("streamtube.db{ext}")),
+                )
+                .unwrap();
             }
         }
         {
@@ -1770,12 +2605,23 @@ mod settings_tests {
         }
         assert!(dir.join("streamtube.db-wal").exists());
         let c = open_checked(&path);
-        let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        let ok: String = c
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(ok, "ok");
-        let n: i64 = c.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0)).unwrap();
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 50, "rows that were only in the journal are kept");
-        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert!(names.iter().any(|n| n.contains("damaged")), "the damaged file is kept: {names:?}");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().any(|n| n.contains("damaged")),
+            "the damaged file is kept: {names:?}"
+        );
         drop(c);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1807,7 +2653,10 @@ mod progress_queue_tests {
 
     #[test]
     fn queued_progress_writes_land_in_order() {
-        let v = crate::api::types::VideoItem { id: "queued-progress".into(), ..Default::default() };
+        let v = crate::api::types::VideoItem {
+            id: "queued-progress".into(),
+            ..Default::default()
+        };
         history_add(&v);
         for i in 1..=50 {
             history_progress_queued(&v.id, i as f64, 100.0, false);
@@ -1815,11 +2664,46 @@ mod progress_queue_tests {
         history_progress_queued(&v.id, 77.0, 100.0, true);
         // `wait` gives up after 5 s so shutdown can't hang; on a busy CI runner other
         // tests can hold the database longer than that, so give the worker more time here
-        let read = || history_list("", 500).into_iter().find(|h| h.video.id == v.id).map(|h| h.progress);
+        let read = || {
+            history_list("", 500)
+                .into_iter()
+                .find(|h| h.video.id == v.id)
+                .map(|h| h.progress)
+        };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while read() != Some(77.0) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(read(), Some(77.0));
+    }
+}
+
+pub const AUTOSTART_ARG: &str = "--autostart";
+
+/// Whether Windows started this run at sign-in ("Start with Windows").
+pub fn started_by_autostart() -> bool {
+    std::env::args().any(|a| a == AUTOSTART_ARG)
+}
+
+/// Adds or removes the app in Windows' per-user startup list to match the
+/// "Start with Windows" setting, pointing at this exe (so a moved exe is fixed
+/// on the next start). Runs `reg.exe` on a background thread.
+pub fn sync_autostart() {
+    #[cfg(windows)]
+    {
+        let on = settings_snapshot().start_with_windows;
+        let exe = std::env::current_exe().ok();
+        std::thread::spawn(move || {
+            use std::os::windows::process::CommandExt;
+            const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            let mut cmd = std::process::Command::new("reg");
+            match (on, exe) {
+                (true, Some(exe)) => cmd
+                    .args(["add", KEY, "/v", "RustTube", "/t", "REG_SZ", "/f", "/d"])
+                    .arg(format!("\"{}\" {}", exe.display(), AUTOSTART_ARG)),
+                _ => cmd.args(["delete", KEY, "/v", "RustTube", "/f"]),
+            };
+            let _ = cmd.creation_flags(0x0800_0000).output(); // CREATE_NO_WINDOW
+        });
     }
 }

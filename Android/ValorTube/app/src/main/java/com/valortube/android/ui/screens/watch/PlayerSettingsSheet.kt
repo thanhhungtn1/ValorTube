@@ -58,6 +58,7 @@ import com.valortube.android.player.orderedTranslateLangs
 import com.valortube.android.player.translateLangName
 import com.valortube.android.util.Format
 import com.valortube.android.util.speed
+import android.content.res.Configuration
 
 private enum class Page { Main, Quality, Speed, Captions, CaptionTranslate, Audio, Sleep, AbRepeat }
 

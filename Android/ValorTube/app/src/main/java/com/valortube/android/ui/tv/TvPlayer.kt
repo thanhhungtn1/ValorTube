@@ -82,17 +82,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -103,7 +102,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -124,6 +122,9 @@ import com.valortube.android.util.Format
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.unit.dp
 
 private enum class TvMenu { Settings, Quality, Speed, Captions, CaptionTranslate, Audio, Sleep, AbRepeat }
 
@@ -488,7 +489,7 @@ fun TvPlayer(
                                             )
                                             val subtitleMeta = listOfNotNull(
                                                 channelName.ifBlank { null },
-                                                details?.viewCount?.takeIf { it >= 0 }?.let { Format.views(it) },
+                                                details?.viewCount?.takeIf { it >= 0 }?.let { Format.views(LocalResources.current, it) },
                                                 details?.uploadedText,
                                             ).joinToString(" • ")
                                             if (subtitleMeta.isNotBlank() || !channelAvatar.isNullOrBlank()) {
@@ -745,7 +746,7 @@ fun TvPlayer(
                                             add(
                                                 TvPlayerActionItem(
                                                     key = "like",
-                                                    label = details?.likeCount?.takeIf { it >= 0 }?.let { "Like ${Format.compact(it)}" } ?: "Like",
+                                                    label = details?.likeCount?.takeIf { it >= 0 }?.let { "Like ${Format.compact(LocalResources.current, it)}" } ?: "Like",
                                                     icon = if (rating == Rating.Liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                                                     active = rating == Rating.Liked,
                                                 ) {
@@ -1073,7 +1074,7 @@ fun TvPlayer(
                                     Text(
                                         listOfNotNull(
                                             channelName.ifBlank { null },
-                                            details?.viewCount?.takeIf { it >= 0 }?.let { Format.views(it) },
+                                            details?.viewCount?.takeIf { it >= 0 }?.let { Format.views(LocalResources.current, it) },
                                         ).joinToString(" • "),
                                         fontSize = 14.sp,
                                         color = Color.White.copy(alpha = 0.78f),

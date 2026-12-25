@@ -38,10 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -65,6 +64,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.dp
 
 /**
  * Focus-hover preview player (YouTube TV signature): after a card holds
@@ -243,7 +244,7 @@ fun TvCard(
             Text(
                 listOfNotNull(
                     video.channelName.ifBlank { null },
-                    video.viewCount.takeIf { it >= 0 }?.let { Format.views(it) },
+                    video.viewCount.takeIf { it >= 0 }?.let { Format.views(LocalResources.current, it) },
                     video.uploadedText,
                 ).joinToString(" • "),
                 fontSize = if (compact) 11.5.sp else 12.sp,
@@ -404,7 +405,7 @@ fun TvRowCard(
             Text(
                 listOfNotNull(
                     video.channelName.ifBlank { null },
-                    video.viewCount.takeIf { it >= 0 }?.let { Format.views(it) },
+                    video.viewCount.takeIf { it >= 0 }?.let { Format.views(LocalResources.current, it) },
                     video.uploadedText,
                 ).joinToString(" • "),
                 fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

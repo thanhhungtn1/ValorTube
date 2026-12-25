@@ -60,10 +60,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import com.valortube.android.ui.components.pressScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -107,11 +108,15 @@ import com.valortube.android.ui.screens.subscriptions.SubscriptionsScreen
 import com.valortube.android.ui.screens.watch.PlayerSheet
 import com.valortube.android.ui.screens.watch.PlayerSheetState
 import com.valortube.android.ui.screens.watch.VideoSurface
+import com.valortube.android.ui.theme.OverVideoTheme
+import com.valortube.android.ui.theme.StatusBarOverVideo
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import com.valortube.android.ui.focusRing
+import com.valortube.android.ui.theme.OverVideoTheme
 
 /** What the activity does for the UI: fullscreen, picture-in-picture, the media session. */
 interface ActivityHooks {
@@ -170,7 +175,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         }
         val context = LocalContext.current
         val nav = rememberNavController()
-        val sheet = remember { PlayerSheetState() }
+                val sheet = remember { PlayerSheetState() }
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val focusManager = LocalFocusManager.current
@@ -305,8 +310,15 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val showBottomBar = dest != null && !(dest.hasRoute<SearchRoute>() || dest.hasRoute<SettingsRoute>() || dest.hasRoute<ShortsViewerRoute>() || (settings.shortsFullscreen && dest.hasRoute<ShortsRoute>()) || dest.hasRoute<WebSignInRoute>() || dest.hasRoute<AccountRoute>())
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val barHeight = if (showBottomBar) 76.dp + navInset else navInset
+            // Shorts is dark with its bottom bar in either theme, and the open player has black behind the status bar.
+            val inShorts = dest != null && (dest.hasRoute<ShortsRoute>() || dest.hasRoute<ShortsViewerRoute>())
+            val playerOpen by remember { derivedStateOf { sheet.progress.value > 0.5f } }
+            StatusBarOverVideo(settings, overVideo = inShorts || (hasPlayer && playerOpen), navBarToo = inShorts && !(hasPlayer && playerOpen))
+            // Shorts has no mini player over it, as on YouTube. It's back on the next page.
+            val minimized by remember { derivedStateOf { sheet.progress.targetValue < 0.5f && sheet.progress.value < 0.02f } }
+            val showPlayer = hasPlayer && !(inShorts && minimized)
             // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
-            val miniSpace = if (hasPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
+            val miniSpace = if (showPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
             val sheetExpanded by remember(hasPlayer) { derivedStateOf { hasPlayer && sheet.progress.value > 0.5f } }
             val density = LocalDensity.current
 
@@ -375,6 +387,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 // opaque warm surface so labels stay legible over bright art.
                 // Slides away as the player opens.
                 if (showBottomBar && !sheet.fullscreen) {
+                    OverVideoTheme(settings, active = inShorts) {
                     val barHeightPx = with(density) { barHeight.toPx() }
                     Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -420,9 +433,10 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                             }
                         }
                     }
+                    }
                 }
 
-                if (hasPlayer) {
+                if (showPlayer) {
                     PlayerSheet(
                         manager, sheet, bottomBarHeight = barHeight,
                         autoFullscreenOnOpen = settings.rotateToFullscreen,
@@ -459,14 +473,25 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
 
 @Composable
 private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    // Becoming the selected tab gives the icon a small pop, as the filled icon comes in.
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(selected) {
+        if (selected && !first) {
+            pop.snapTo(0.82f)
+            pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 500f))
+        }
+        first = false
+    }
     Column(
-        modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = androidx.compose.material3.ripple(bounded = false, radius = 36.dp), onClick = onClick),
+        modifier.fillMaxSize().focusRing().clickable(interactionSource = source, indication = androidx.compose.material3.ripple(bounded = false, radius = 32.dp), onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         val labelText = stringResource(tab.label)
         val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        androidx.compose.animation.Crossfade(selected, label = "navIcon") { sel ->
+        androidx.compose.animation.Crossfade(selected, Modifier.pressScale(source, 0.86f).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, label = "navIcon") { sel ->
             Icon(if (sel) tab.iconSelected else tab.icon, labelText, Modifier.size(if (showLabel) 24.dp else 26.dp), tint = tint)
         }
         if (showLabel) Text(

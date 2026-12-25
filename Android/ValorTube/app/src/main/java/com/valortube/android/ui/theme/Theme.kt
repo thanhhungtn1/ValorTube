@@ -1,11 +1,18 @@
 package com.valortube.android.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -15,7 +22,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -29,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.valortube.android.data.prefs.AppSettings
+import com.valortube.android.ui.rememberFocusRingIndication
+import androidx.compose.runtime.SideEffect
 
 /** Colors outside Material's scheme: Ember & Brass brand accents and UI tones. */
 @Immutable
@@ -190,19 +199,41 @@ fun isAppDark(settings: AppSettings): Boolean = when (settings.theme) {
     else -> isSystemInDarkTheme()
 }
 
+// The platform's scrims behind the 3-button navigation bar. `enableEdgeToEdge()`
+// picks them from the system theme; the app theme can differ.
+private val NavBarLightScrim = 0xe6FFFFFF.toInt()
+private val NavBarDarkScrim = 0x801B1B1B.toInt()
+
+// Material's focused state layer is only 10% opaque: too faint to follow with a D-pad,
+// especially on the light theme (#547). Stock Material controls only get this stronger layer,
+// because they draw their own ripple; the app's clickables also draw a focus ring.
+private val TvRippleConfiguration = RippleConfiguration(
+    rippleAlpha = RippleAlpha(
+        draggedAlpha = RippleDefaults.RippleAlpha.draggedAlpha,
+        focusedAlpha = 0.3f,
+        hoveredAlpha = RippleDefaults.RippleAlpha.hoveredAlpha,
+        pressedAlpha = RippleDefaults.RippleAlpha.pressedAlpha,
+    ),
+)
+
 @Composable
+@Suppress("DEPRECATION")
 fun StreamTubeTheme(settings: AppSettings, accentOverride: Color? = null, content: @Composable () -> Unit) {
     val dark = isAppDark(settings)
+    // The app theme can differ from the system one (for example Dark in a light
+    // system), so the status and navigation bar icons and the navigation bar scrim
+    // have to follow the app.
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
+        LaunchedEffect(view, dark) {
+            val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+            window.navigationBarColor = if (dark) NavBarDarkScrim else NavBarLightScrim
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
             }
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
         }
     }
     val accent = accentOverride ?: Color(settings.accent)
@@ -243,7 +274,44 @@ fun StreamTubeTheme(settings: AppSettings, accentOverride: Color? = null, conten
         MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes) {
             // Screens draw straight onto the window background, so give plain text the
             // theme's on-surface colour instead of Compose's black default.
-            CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
+            CompositionLocalProvider(
+                LocalIndication provides rememberFocusRingIndication(),
+                LocalRippleConfiguration provides TvRippleConfiguration,
+                androidx.compose.material3.LocalContentColor provides scheme.onSurface,
+                content = content,
+            )
         }
     }
+}
+
+/** Dark colours whatever the app's theme is, for controls over a video. */
+@Composable
+fun OverVideoTheme(settings: AppSettings, active: Boolean = true, content: @Composable () -> Unit) {
+    if (active) StreamTubeTheme(settings.copy(theme = "dark"), content = content) else content()
+}
+
+/** Light status bar icons while something black is behind them: Shorts, or the open player. */
+@Composable
+fun StatusBarOverVideo(settings: AppSettings, overVideo: Boolean, navBarToo: Boolean) {
+    val dark = isAppDark(settings)
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    LaunchedEffect(view, overVideo, navBarToo, dark) {
+        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = if (dark || navBarToo) NavBarDarkScrim else NavBarLightScrim
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = !dark && !overVideo
+        controller.isAppearanceLightNavigationBars = !dark && !navBarToo
+    }
+}
+
+/** Compose wraps the activity in a theme context, so unwrap it for the window. */
+private fun Context.findActivity(): Activity? {
+    var context = this
+    while (context is ContextWrapper) {
+        if (context is Activity) return context
+        context = context.baseContext
+    }
+    return null
 }
