@@ -45,6 +45,8 @@ pub struct ShortsPage {
     idx: usize,
     loading: bool,
     initial_play: bool,
+    /// Auto-advance was due at the end of the list; go on once more Shorts arrive.
+    pending_advance: bool,
     next_meta: Option<String>,
     votes: HashMap<String, services::Votes>,
     slide: Option<ShortSlide>,
@@ -103,7 +105,14 @@ impl ShortsPage {
                     .zip(pl.read(cx).video.as_ref())
                     .is_some_and(|(short, playing)| short.id == playing.id)
                 {
+                    let before = this.idx;
                     this.step(1, cx);
+                    if this.idx == before {
+                        this.pending_advance = true;
+                        if this.slide.is_none() {
+                            this.load_more_if_needed(cx);
+                        }
+                    }
                 }
             }
         });
@@ -119,6 +128,7 @@ impl ShortsPage {
             idx: 0,
             loading: true,
             initial_play: true,
+            pending_advance: false,
             next_meta: None,
             votes: HashMap::new(),
             slide: None,
@@ -318,6 +328,7 @@ impl ShortsPage {
         if self.idx + 3 >= self.list.len() {
             if let Some(tok) = self.continuation.take() {
                 let feed = self.feed;
+                let retry = tok.clone();
                 cx.spawn(async move |this, cx| {
                     let res = blocking(move || {
                         if feed == Feed::Reel {
@@ -345,25 +356,56 @@ impl ShortsPage {
                         }
                     })
                     .await;
-                    if let Ok((items, cont)) = res {
-                        let _ = this.update(cx, |t, cx| {
-                            t.continuation = cont;
-                            let settings = store::settings_snapshot();
-                            for v in items {
-                                if !t.list.iter().any(|x| x.id == v.id)
-                                    && !store::is_filtered(
-                                        &VideoItem {
-                                            is_short: false,
-                                            ..v.clone()
-                                        },
-                                        &settings,
-                                    )
-                                {
-                                    t.list.push(v);
+                    match res {
+                        Ok((items, cont)) => {
+                            let _ = this.update(cx, |t, cx| {
+                                t.continuation = cont;
+                                let settings = store::settings_snapshot();
+                                for v in items {
+                                    if !t.list.iter().any(|x| x.id == v.id)
+                                        && !store::is_filtered(
+                                            &VideoItem {
+                                                is_short: false,
+                                                ..v.clone()
+                                            },
+                                            &settings,
+                                        )
+                                    {
+                                        t.list.push(v);
+                                    }
                                 }
-                            }
-                            cx.notify();
-                        });
+                                if t.pending_advance
+                                    && settings.shorts_autoadvance
+                                    && t.slide.is_none()
+                                    && t.idx + 1 < t.list.len()
+                                {
+                                    t.pending_advance = false;
+                                    t.step(1, cx);
+                                }
+                                cx.notify();
+                            });
+                        }
+                        Err(_) => {
+                            let _ = this.update(cx, |t, cx| {
+                                // Keep the token so a later render or retry can ask for this page again.
+                                if t.continuation.is_none() {
+                                    t.continuation = Some(retry);
+                                }
+                                if t.pending_advance && store::settings_snapshot().shorts_autoadvance {
+                                    cx.spawn(async move |this, cx| {
+                                        cx.background_executor()
+                                            .timer(Duration::from_secs(2))
+                                            .await;
+                                        let _ = this.update(cx, |t, cx| {
+                                            if t.pending_advance {
+                                                t.load_more_if_needed(cx);
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            });
+                        }
                     }
                 })
                 .detach();
@@ -1494,6 +1536,23 @@ impl Render for ShortsPage {
                 window.request_animation_frame();
             } else {
                 self.clear_slide(Some(window), cx);
+            }
+        }
+        if self.pending_advance && self.slide.is_none() {
+            if store::settings_snapshot().shorts_autoadvance {
+                if self.idx + 1 < self.list.len() {
+                    cx.on_next_frame(window, |page, _, cx| {
+                        if page.pending_advance
+                            && page.slide.is_none()
+                            && page.idx + 1 < page.list.len()
+                        {
+                            page.pending_advance = false;
+                            page.step(1, cx);
+                        }
+                    });
+                }
+            } else {
+                self.pending_advance = false;
             }
         }
         let cards = div().relative().w(w).h(h).children(outgoing);

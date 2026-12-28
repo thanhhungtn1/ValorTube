@@ -248,6 +248,8 @@ private class ShortsPlayer(private val c: AppContainer) {
     private var retried = false
     private var onScreen = true
     private var resumeOnReturn = false
+    /** Counts loads, so a slow error retry for an earlier Short can't restart the current one. */
+    private var generation = 0
 
     /** Shorts have no background playback: they stop with the app and go on when it's back. */
     fun leftScreen() {
@@ -311,9 +313,10 @@ private class ShortsPlayer(private val c: AppContainer) {
                 if (retried) { _error.value = "This Short couldn't be played."; return }
                 retried = true
                 val at = player.currentPosition
+                val loadGeneration = generation
                 c.scope.launch {
                     val fresh = runCatching { c.youtube.video(id, forceRefresh = true) }
-                    if (currentId != id) return@launch
+                    if (currentId != id || generation != loadGeneration) return@launch
                     fresh.mapCatching { start(it, at) }.onFailure { _error.value = com.valortube.android.ui.describe(it) }
                 }
             }
@@ -324,6 +327,7 @@ private class ShortsPlayer(private val c: AppContainer) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (currentId != null && currentId != v.id) reporter.finish(position)
             currentId = v.id
+            generation++
             retried = false
             _error.value = null
             player.stop()
@@ -378,8 +382,13 @@ fun ShortsScreen(session: ShortsSession?) {
     }
 
     DisposableEffect(Unit) {
-        if (c.player.player.isPlaying) c.player.player.pause()
-        onDispose { shorts.release() }
+        // Hold the main player paused here: a pending load or Up next countdown must not start
+        // it behind Shorts and take audio focus from the Short that is playing.
+        c.player.pauseForShorts()
+        onDispose {
+            c.player.resumeAfterShorts()
+            shorts.release()
+        }
     }
     LifecycleStartEffect(shorts) {
         shorts.backOnScreen()
@@ -404,6 +413,7 @@ fun ShortsScreen(session: ShortsSession?) {
             else -> {
                 val pager = rememberPagerState(initialPage = vm.startIndex.coerceIn(0, items.lastIndex)) { items.size }
                 val scope = rememberCoroutineScope()
+                val latestItems by androidx.compose.runtime.rememberUpdatedState(items)
                 LaunchedEffect(pager) {
                     snapshotFlow { pager.settledPage }.collect { page ->
                         vm.extendFrom(page)
@@ -415,13 +425,27 @@ fun ShortsScreen(session: ShortsSession?) {
                     shorts.player.repeatMode = if (settings.shortsAutoAdvance) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                     val l = object : Player.Listener {
                         override fun onPlaybackStateChanged(state: Int) {
-                            if (state == Player.STATE_ENDED && settings.shortsAutoAdvance && pager.currentPage < items.lastIndex) {
-                                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                            if (state != Player.STATE_ENDED || !settings.shortsAutoAdvance) return
+                            val next = pager.currentPage + 1
+                            if (next <= latestItems.lastIndex) {
+                                scope.launch { pager.animateScrollToPage(next) }
+                            } else {
+                                // The list grew past the batch captured when this listener was added;
+                                // fetch more and let the effect below advance once they arrive.
+                                vm.extendFrom(pager.currentPage)
                             }
                         }
                     }
                     shorts.player.addListener(l)
                     onDispose { shorts.player.removeListener(l) }
+                }
+                // If the last loaded Short ended, go on as soon as more Shorts are appended.
+                LaunchedEffect(items.size, settings.shortsAutoAdvance) {
+                    if (!settings.shortsAutoAdvance || shorts.player.playbackState != Player.STATE_ENDED) return@LaunchedEffect
+                    val next = pager.currentPage + 1
+                    if (next <= items.lastIndex && !pager.isScrollInProgress) {
+                        scope.launch { pager.animateScrollToPage(next) }
+                    }
                 }
                 VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
                     OverVideoTheme(settings) {
@@ -498,7 +522,12 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     val rating by remember(video.id) { c.engagement.rating(video.id) }.collectAsState(com.valortube.android.data.Rating.None)
     val scope = rememberCoroutineScope()
     // The sequence only carries ids; neighbours fill in their title and channel before they're shown.
-    LaunchedEffect(video.id) { if (details == null) runCatching { c.youtube.video(video.id) }.getOrNull()?.let { if (details == null) details = it } }
+    // The active page loads its own details through shorts.load, so don't fetch the same video twice.
+    LaunchedEffect(video.id, active) {
+        if (!active && details == null) {
+            runCatching { c.youtube.video(video.id) }.getOrNull()?.let { if (details == null) details = it }
+        }
+    }
     LaunchedEffect(details) { details?.let { onDetails(it.toVideoItem().copy(isShort = true)) } }
     fun rate(to: com.valortube.android.data.Rating) {
         val v = details?.toVideoItem()?.copy(isShort = true) ?: video

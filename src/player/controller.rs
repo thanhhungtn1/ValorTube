@@ -2140,7 +2140,13 @@ impl Player {
     /// Re-applies settings that affect the current playback.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let s = store::settings_snapshot();
-        self.loop_video = s.loop_video;
+        let is_short = self.video.as_ref().is_some_and(|v| v.is_short);
+        // Shorts loop unless "play next automatically" is on; the global loop setting is for videos.
+        self.loop_video = if is_short {
+            !s.shorts_autoadvance
+        } else {
+            s.loop_video
+        };
         if let Some(m) = &self.mpv {
             m.set("hwdec", store::hwdec_value(&s.hwdec));
             m.set(

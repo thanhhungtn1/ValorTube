@@ -197,9 +197,17 @@ class PlayerManager(
     private var originalAudioLanguage: String? = null
     private var lastCore: uniffi.rusttube_android_ffi.FfiStreamInfo? = null
     private var pendingSelectTranslatedCaption = false
+    /** Screens currently holding the main player paused (the Shorts player). */
+    private var shortsHolders = 0
+    private val suppressedByShorts get() = shortsHolders > 0
 
     init {
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                // A pending load or a media button must not start the main video under Shorts.
+                if (suppressedByShorts && player.playWhenReady) player.pause()
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) startTicker() else savePosition()
@@ -377,7 +385,7 @@ class PlayerManager(
         player.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setMediaId(video.id).setMediaMetadata(meta).build())
         applyRepeat()
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = !suppressedByShorts
         loadJob = scope.launch {
             val start = library.resumePosition(video.id).takeIf { it > 5_000 }
             if (start != null) player.seekTo(start)
@@ -484,7 +492,7 @@ class PlayerManager(
         if (details.isLive || startMs <= 0L) player.setMediaSource(source) else player.setMediaSource(source, startMs)
         applyRepeat()
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = !suppressedByShorts
         _state.update { it.copy(loading = false) }
     }
 
@@ -569,6 +577,7 @@ class PlayerManager(
     // ------------------------------------------------------------- transport
 
     fun togglePlay() {
+        if (suppressedByShorts) return
         if (player.playbackState == Player.STATE_ENDED) {
             cancelAutoplay()
             resetSponsorSkips()
@@ -639,6 +648,7 @@ class PlayerManager(
     private fun onEnded() {
         savePosition(finished = true)
         finishReport()
+        if (suppressedByShorts) return
         val s = _state.value
         if (s.sleepAtEnd) {
             _state.update { it.copy(sleepAtEnd = false) }
@@ -732,6 +742,18 @@ class PlayerManager(
         _state.update { it.copy(sleepAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0, sleepAtEnd = minutes == -1) }
         applyRepeat()
         if (minutes != 0) startTicker()
+    }
+
+    /** Pauses the main player while Shorts is on screen so a pending load or Up next can't start it underneath. */
+    fun pauseForShorts() {
+        shortsHolders++
+        cancelAutoplay()
+        player.pause()
+    }
+
+    /** Releases the Shorts hold; the main player stays paused until the user plays it. */
+    fun resumeAfterShorts() {
+        shortsHolders = (shortsHolders - 1).coerceAtLeast(0)
     }
 
     fun stop() {
