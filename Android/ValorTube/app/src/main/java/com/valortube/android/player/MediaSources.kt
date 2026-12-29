@@ -49,6 +49,15 @@ object MediaSources {
             else DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
         }
 
+        // HLS first: the Apple-client manifest (NewPipeExtractor's visionOS
+        // client) needs no PO token. Its adaptive stream URLs alongside it are
+        // refused with HTTP 403 after a short prefix, which froze long Shorts
+        // mid-playback once their DASH ranges crossed the cutoff.
+        d.hlsUrl?.let {
+            val hls = HlsMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(it).build())
+            return maybeMergeTranslatedSubtitle(hls, d.captions, translateLang, dataSourceFactory)
+        }
+
         val video = if (audioOnly) emptyList() else d.videoStreams.filter { it.hasIndex }
         val audio = d.audioStreams.filter { it.hasIndex }
         if (audio.isNotEmpty() && (audioOnly || video.isNotEmpty())) {
@@ -63,10 +72,6 @@ object MediaSources {
         d.muxedStreams.maxByOrNull { it.height }?.let { s ->
             val prog = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(s.url).build())
             return maybeMergeTranslatedSubtitle(prog, d.captions, translateLang, dataSourceFactory)
-        }
-        d.hlsUrl?.let {
-            val hls = HlsMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(it).build())
-            return maybeMergeTranslatedSubtitle(hls, d.captions, translateLang, dataSourceFactory)
         }
         d.dashUrl?.let { return DashMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(it).build()) }
         throw IllegalStateException("No playable streams were found for this video")
