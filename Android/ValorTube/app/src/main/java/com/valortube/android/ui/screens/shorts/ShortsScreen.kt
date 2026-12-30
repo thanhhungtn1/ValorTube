@@ -99,11 +99,13 @@ import com.valortube.android.data.model.VideoDetails
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.data.services.Votes
 import com.valortube.android.player.MediaSources
+import com.valortube.android.player.applyAudioLanguagePreference
 import com.valortube.android.player.applyAutoQualityConstraints
 import com.valortube.android.player.applyExplicitQualityPreConstraints
 import com.valortube.android.player.createAdaptiveTrackSelector
 import com.valortube.android.player.isNetworkMetered
 import com.valortube.android.player.preferredVideoMimeTypesFor
+import com.valortube.android.player.resolveOriginalAudioLanguage
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalSettings
@@ -275,6 +277,7 @@ private class ShortsPlayer(private val c: AppContainer) {
             .setAllowVideoMixedMimeTypeAdaptiveness(
                 s.preferredCodec == "auto" && !c.videoHardwareProfile.isLegacyOrLowRam
             )
+            .applyAudioLanguagePreference(s, resolveOriginalAudioLanguage(d, null))
         if (target == 0) {
             applyAutoQualityConstraints(params, c.videoHardwareProfile)
         } else {
