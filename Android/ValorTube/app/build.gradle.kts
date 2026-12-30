@@ -27,7 +27,7 @@ val prepareRobolectricDependencies = tasks.register<Copy>("prepareRobolectricDep
 }
 val liveScreens = providers.gradleProperty("liveScreens").getOrElse("false")
 
-val appVersion = "1.2.2"
+val appVersion = "1.2.3"
 val appVersionCode = appVersion.substringBefore('-').split('.')
     .let { p ->
         (p.getOrNull(0)?.toIntOrNull() ?: 0) * 10_000 +
