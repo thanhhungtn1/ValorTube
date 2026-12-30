@@ -40,7 +40,7 @@ import com.valortube.android.ui.detectFormFactor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity(), ActivityHooks {
+class ValorTubeActivity : ComponentActivity(), ActivityHooks {
     private val container get() = (application as StreamTubeApp).container
     private val links = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
     private val openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -129,6 +129,10 @@ class MainActivity : ComponentActivity(), ActivityHooks {
 
     // --------------------------------------------------------------- fullscreen
 
+    private fun setOrientationSafe(orientation: Int) {
+        runCatching { requestedOrientation = orientation }
+    }
+
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         orientationListener?.disable()
@@ -141,7 +145,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
             if (!portraitVideo && onPhone) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                 if (autoRotateOn()) {
                     val exit = RotationExit(naturalLandscape(), startArmed = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
                     exitListener = object : OrientationEventListener(this) {
@@ -171,21 +175,21 @@ class MainActivity : ComponentActivity(), ActivityHooks {
             // on exit would leave it stuck there until the app restarts (#454).
             val tablet = resources.configuration.smallestScreenWidthDp >= 600
             if (!onPhone || tablet) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
             } else if (fullscreen && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 // Back to portrait now; follow the sensor again once the phone is held upright,
                 // so it doesn't flip straight back into fullscreen.
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT)
                 orientationListener = object : OrientationEventListener(this) {
                     override fun onOrientationChanged(o: Int) {
                         if (o != ORIENTATION_UNKNOWN && (o <= 25 || o >= 335)) {
-                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
                             disable()
                         }
                     }
-                }.also { if (it.canDetectOrientation()) it.enable() else requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+                }.also { if (it.canDetectOrientation()) it.enable() else setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
             } else {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
             }
         }
         fullscreen = on
@@ -258,6 +262,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pip = isInPictureInPictureMode
         container.player.inPictureInPicture = isInPictureInPictureMode
+        if (isInPictureInPictureMode) updateAppIcon()
         updateKeepScreenOn()
     }
 
@@ -297,6 +302,15 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         val turned = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270
         return landscape != turned
     }
+
+    // Launchers redraw the app's icon when it changes: do it as the app leaves the screen,
+    // which with a video in picture-in-picture isn't a stop.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) updateAppIcon()
+    }
+
+    private fun updateAppIcon() = AppIcon.apply(this, container.settings.current.iconAccent)
 
     override fun onDestroy() {
         container.player.player.removeListener(playerListener)

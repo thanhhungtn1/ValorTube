@@ -23,7 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material3.CircularProgressIndicator
+import com.valortube.android.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -127,7 +127,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier, com
         if (!compact) ChipRow(listOf("Top chat", "Live chat"), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                st.messages.isEmpty() && st.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                st.messages.isEmpty() && st.loading -> Spinner(Modifier.align(Alignment.Center))
                 st.messages.isEmpty() -> Text(
                     when { st.unavailable -> "Chat is turned off for this stream."; st.error != null -> st.error!!; else -> "No messages yet" },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -169,7 +169,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier, com
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { send() }, enabled = draft.isNotBlank() && !st.sending) {
-                    if (st.sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (st.sending) Spinner(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
             }

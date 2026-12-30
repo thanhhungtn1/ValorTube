@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_more">…thêm</string>
+    <string name="watch_share">Chia sẻ</string>
+    <string name="watch_download">Tải xuống</string>
+    <string name="watch_save">Lưu</string>
+    <string name="watch_saved">Đã lưu</string>
+    <string name="watch_watch_later">Xem sau</string>
+    <string name="watch_saved_to_watch_later">Đã lưu vào Xem sau</string>
+    <string name="watch_removed_from_watch_later">Đã xóa khỏi Xem sau</string>
+    <string name="watch_audio_only">Chỉ âm thanh</string>
+    <string name="watch_audio_only_on">Chỉ âm thanh: bật</string>
+    <string name="watch_queue">Hàng đợi %1$d/%2$d</string>
+    <string name="watch_chapters">Chương</string>
+    <string name="watch_view_all">Xem tất cả</string>
+    <string name="watch_comments">Bình luận</string>
+    <string name="watch_comments_disabled">Bình luận đã bị tắt.</string>
+    <string name="watch_no_comments">Chưa có bình luận</string>
+    <string name="watch_like">Thích</string>
+    <string name="watch_remove_like">Bỏ thích</string>
+    <string name="watch_dislike">Không thích</string>
+    <string name="watch_remove_dislike">Bỏ không thích</string>
+    <string name="watch_description">Mô tả</string>
+    <string name="watch_queue_title">Hàng đợi</string>
+    <string name="watch_category">Danh mục: %1$s</string>
+    <string name="watch_license">Giấy phép: %1$s</string>
+    <string name="watch_close">Đóng</string>
+    <string name="watch_live_chat">Trò chuyện trực tiếp</string>
+    <string name="watch_more_videos">Thêm video</string>
+</resources>

@@ -46,7 +46,7 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideocamOff
-import androidx.compose.material3.CircularProgressIndicator
+import com.valortube.android.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -143,7 +143,9 @@ class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : Vi
     private var seed: String? = session?.list?.getOrNull(session.start)?.id
     /** Shorts opened from a list (a channel's page, say) stay whatever the filters say. */
     private val chosen = session?.list.orEmpty().map { it.id }.toSet()
-    private var page = startIndex
+    /** Last page shown: returning to Shorts resumes here instead of jumping back to the first one. */
+    var page = startIndex
+        private set
 
     init {
         if (session == null) loadInitial()
@@ -414,7 +416,7 @@ fun ShortsScreen(session: ShortsSession?) {
             error != null && items.isEmpty() -> Box(Modifier.align(Alignment.Center)) { ErrorState(error!!, onRetry = { vm.loadInitial() }) }
             items.isEmpty() -> StateMessage(Icons.Outlined.VideocamOff, "No Shorts", modifier = Modifier.align(Alignment.Center))
             else -> {
-                val pager = rememberPagerState(initialPage = vm.startIndex.coerceIn(0, items.lastIndex)) { items.size }
+                val pager = rememberPagerState(initialPage = vm.page.coerceIn(0, items.lastIndex)) { items.size }
                 val scope = rememberCoroutineScope()
                 val latestItems by androidx.compose.runtime.rememberUpdatedState(items)
                 LaunchedEffect(pager) {
@@ -602,7 +604,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             }
         }
     ) {
-        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize())
+        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize(), captionAlign = settings.captionAlign)
         AnimatedVisibility(!active || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut()) {
             AsyncImage("https://i.ytimg.com/vi/${video.id}/oar2.jpg", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
@@ -697,7 +699,7 @@ private fun ShortSkeleton(showComments: Boolean) {
             Spacer(Modifier.height(6.dp))
             Box(Modifier.width(180.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
         }
-        CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
+        Spinner(Modifier.align(Alignment.Center).size(36.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
     }
 }
 
@@ -795,7 +797,7 @@ private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -
     val d = details
     if (d == null) {
         com.valortube.android.ui.screens.watch.PanelScaffold("Description", onClose = onDismiss) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
         }
     } else {
         com.valortube.android.ui.screens.watch.DescriptionPanel(

@@ -18,7 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import com.valortube.android.MainActivity
+import com.valortube.android.ValorTubeActivity
 import com.valortube.android.R
 import com.valortube.android.StreamTubeApp
 import com.valortube.android.data.db.DownloadEntity
@@ -227,7 +227,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         applicationContext, 1,
-        Intent(applicationContext, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, true),
+        Intent(applicationContext, ValorTubeActivity::class.java).putExtra(ValorTubeActivity.EXTRA_OPEN_DOWNLOADS, true),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

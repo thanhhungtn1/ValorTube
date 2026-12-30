@@ -105,8 +105,13 @@ class YouTubeRepository {
     private val feedCacheTtlMs = 15 * 60_000L
 
     fun setLocale(language: String, country: String) {
-        val loc = if (language.isBlank()) Localization.DEFAULT else Localization.fromLocalizationCode(language).orElse(Localization.DEFAULT)
-        NewPipe.setupLocalization(loc, if (country.isBlank()) ContentCountry.DEFAULT else ContentCountry(country))
+        // With no explicit content language, follow the device like InnerTube does. Falling back to
+        // Localization.DEFAULT (English) made NewPipe's titles differ from InnerTube's in the same feed.
+        val device = java.util.Locale.getDefault()
+        val deviceLocalization = Localization.fromLocale(device).takeIf { it.languageCode != "und" } ?: Localization.DEFAULT
+        val loc = if (language.isBlank()) deviceLocalization
+        else Localization.fromLocalizationCode(language).orElse(deviceLocalization)
+        NewPipe.setupLocalization(loc, ContentCountry(country.ifBlank { device.country.ifBlank { "US" } }))
         kioskCache.clear()
         exploreCache.clear()
     }

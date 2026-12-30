@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_minimize">Thu nhỏ</string>
+    <string name="player_autoplay">Tự động phát</string>
+    <string name="player_autoplay_on">Đã bật tự động phát</string>
+    <string name="player_autoplay_off">Đã tắt tự động phát</string>
+    <string name="player_captions_unavailable">Video này không có phụ đề</string>
+    <string name="player_captions">Phụ đề</string>
+    <string name="player_previous">Trước</string>
+    <string name="player_next">Tiếp theo</string>
+    <string name="player_pause">Tạm dừng</string>
+    <string name="player_play">Phát</string>
+    <string name="player_fullscreen">Toàn màn hình</string>
+    <string name="player_retry">Thử lại</string>
+    <string name="player_up_next_in">Tiếp theo sau %1$d</string>
+    <string name="player_cancel">Hủy</string>
+    <string name="player_pull_up">Kéo lên để tua chính xác</string>
+    <string name="player_play_now">Phát ngay</string>
+    <string name="player_skip_highlight">Chuyển đến đoạn nổi bật</string>
+    <string name="player_skip_segment">Bỏ qua %1$s</string>
+    <string name="player_seconds">%1$d giây</string>
+</resources>

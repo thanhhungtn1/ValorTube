@@ -7,6 +7,8 @@
     <string name="action_search">Tìm kiếm</string>
     <string name="action_settings">Cài đặt</string>
     <string name="action_back">Quay lại</string>
+    <string name="action_subscribe">Đăng ký</string>
+    <string name="action_subscribed">Đã đăng ký</string>
     <string name="home_all">Tất cả</string>
     <string name="home_recent">Mới tải lên</string>
     <string name="home_gaming">Trò chơi</string>

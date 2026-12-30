@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import com.valortube.android.ui.components.Spinner
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -329,7 +329,7 @@ fun WatchLaterScreen() {
                     if (state.loadingMore) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(28.dp))
+                                Spinner(Modifier.size(28.dp))
                             }
                         }
                     }

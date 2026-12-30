@@ -407,6 +407,7 @@ fun TvPlayer(
                             zoom = zoom && !commentsOpen,
                             captionScale = settings.captionScale * (if (commentsOpen) 0.9f else 1.2f),
                             captionBackground = settings.captionBackground,
+                            captionAlign = settings.captionAlign,
                             useSurfaceView = true,
                         )
 

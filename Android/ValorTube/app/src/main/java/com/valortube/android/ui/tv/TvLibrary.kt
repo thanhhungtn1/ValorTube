@@ -388,6 +388,7 @@ fun TvShortsViewer(
                     zoom = false,
                     captionScale = settings.captionScale * 1.2f,
                     captionBackground = settings.captionBackground,
+                    captionAlign = settings.captionAlign,
                     useSurfaceView = true,
                 )
 

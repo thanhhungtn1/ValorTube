@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import com.valortube.android.R
 import com.valortube.android.data.Rating
 import com.valortube.android.player.PlayerState
 import com.valortube.android.ui.LocalActions
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.outlined.Share
 fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> Unit, onSave: () -> Unit, onMore: () -> Unit = {}, commentsOpen: Boolean = false) {
     val actions = LocalActions.current
     val settings = LocalSettings.current
+    if (settings.hidePlayerActions) return
     val rating by vm.rating.collectAsState()
     val votes by vm.votes.collectAsState()
     val comments by vm.comments.collectAsState()
@@ -60,16 +63,16 @@ fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> 
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val likes = (d?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }
-        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { "Like ${Format.compact(LocalResources.current, it + if (liked) 1 else 0)}" } ?: "Like", selected = liked) { vm.toggleLike() }
-        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike", selected = disliked) { vm.toggleDislike() }
+        FsButton(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, likes?.let { stringResource(R.string.watch_like) + " " + Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: stringResource(R.string.watch_like), selected = liked) { vm.toggleLike() }
+        FsButton(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { stringResource(R.string.watch_dislike) + " " + Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: stringResource(R.string.watch_dislike), selected = disliked) { vm.toggleDislike() }
         if (!settings.hideComments) {
-            val label = if (live != null) "Live chat" else comments?.state?.collectAsState()?.value?.countText ?: "Comments"
+            val label = if (live != null) stringResource(R.string.watch_live_chat) else comments?.state?.collectAsState()?.value?.countText ?: stringResource(R.string.watch_comments)
             FsButton(Icons.AutoMirrored.Outlined.Comment, label, selected = commentsOpen, onClick = onComments)
         }
-        FsButton(Icons.AutoMirrored.Outlined.PlaylistAdd, "Save", onClick = onSave)
-        state.current?.let { v -> FsButton(Icons.AutoMirrored.Outlined.Reply, "Share", mirrorIcon = true) { actions.share(v.title, v.url) } }
+        FsButton(Icons.AutoMirrored.Outlined.PlaylistAdd, stringResource(R.string.watch_save), onClick = onSave)
+        state.current?.let { v -> FsButton(Icons.AutoMirrored.Outlined.Reply, stringResource(R.string.watch_share), mirrorIcon = true) { actions.share(v.title, v.url) } }
         if (state.details?.related?.any { it is com.valortube.android.data.model.VideoItem } == true) {
-            FsButton(Icons.Filled.KeyboardArrowUp, "More videos", onClick = onMore)
+            FsButton(Icons.Filled.KeyboardArrowUp, stringResource(R.string.watch_more_videos), onClick = onMore)
         }
     }
 }

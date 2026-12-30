@@ -168,6 +168,23 @@ class LibraryDbTest {
         }
     }
 
+    @Test fun aBackupWithWrongSettingTypesKeepsTheAppStartable() = runBlocking {
+        val repo = com.valortube.android.data.prefs.SettingsRepository(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        repo.restore(mapOf("theme" to 1, "amoled" to "yes", "default_speed" to 0f, "speed:abc" to "fast", "grid_columns" to 100_000, "region" to "DE"))
+        val s = repo.settings.first { it.region == "DE" }
+        val d = com.valortube.android.data.prefs.AppSettings()
+        assertEquals(d.theme, s.theme)
+        assertEquals(d.amoled, s.amoled)
+        assertEquals(d.defaultSpeed, s.defaultSpeed)
+        assertEquals(d.gridColumns, s.gridColumns)
+        assertEquals(null, repo.channelSpeed("abc"))
+        // already stored by an earlier version: skipped when read
+        repo.set(androidx.datastore.preferences.core.intPreferencesKey("theme"), 1)
+        repo.set(K.region, "FR")
+        assertEquals(d.theme, repo.settings.first { it.region == "FR" }.theme)
+        repo.resetAll()
+    }
+
     @Test fun historyPreservesIsShortAcrossRewatchAndImport() = runBlocking {
         put(K.saveWatchHistory, true) { it.saveWatchHistory }
         val shortVid = VideoItem("short01", "Short clip", isShort = true)

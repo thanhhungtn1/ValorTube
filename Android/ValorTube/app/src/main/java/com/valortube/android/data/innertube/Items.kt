@@ -200,7 +200,8 @@ internal object Items {
             when {
                 browse != null && browse.startsWith("UC") -> { channelName = tx; channelId = browse }
                 "view" in low || "watching" in low || "waiting" in low || J.isCountText(tx) -> views = tx
-                "ago" in low || "streamed" in low || "premiere" in low || "scheduled" in low -> published = tx
+                "ago" in low || "streamed" in low || "premiere" in low || "scheduled" in low ||
+                    J.parseRelativeTime(tx) != null -> published = tx
                 else -> others += tx
             }
         }

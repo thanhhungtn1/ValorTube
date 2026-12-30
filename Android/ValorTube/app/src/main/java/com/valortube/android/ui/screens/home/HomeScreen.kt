@@ -32,7 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material3.CircularProgressIndicator
+import com.valortube.android.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -91,7 +91,6 @@ import com.valortube.android.ui.theme.StreamTubeTheme
 import com.valortube.android.util.Format
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -154,7 +153,6 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private var shortsSeeded = false
 
     private val personal get() = c.personalFeed
-    private var pendingWatchRefresh: String? = null
 
     /** Adds the feed's Shorts and, while the shelf is still short, tops it up from the Shorts sequence. */
     fun seedShorts(items: List<VideoItem>) {
@@ -261,26 +259,6 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    /**
-     * Rebuilds "All" when something new was watched since it was built (like YouTube's Home after
-     * watching), unless the user is reading further down the feed.
-     */
-    fun refreshIfWatchedSince() {
-        val pager = pagers[HomeTab.ForYou] ?: return
-        val st = pager.state.value
-        if (!st.loaded || st.loading || st.refreshing) return
-        val g = gridStates[HomeTab.ForYou]
-        if (g != null && g.firstVisibleItemIndex > 1) return
-        if (c.settings.current.homeFeed == "subscriptions") return
-        viewModelScope.launch {
-            val latest = c.db.history().recent(1).firstOrNull()?.videoId
-            if (latest != null && latest != personal.builtFrom) {
-                pendingWatchRefresh = latest
-                pager.load(refresh = true)
-            }
-        }
-    }
-
     private fun morePage(): org.schabi.newpipe.extractor.Page? =
         if (personal.hasMore) org.schabi.newpipe.extractor.Page("streamtube:home") else null
 
@@ -296,13 +274,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             }
         }
         // What the user watched and searched for leads, mixed with the account's recommendations.
-        val watchRefresh = pendingWatchRefresh
-        pendingWatchRefresh = null
-        val mine = if (watchRefresh != null) {
-            personal.refreshAfterWatch(watchRefresh, onPartial)
-        } else {
-            personal.first(onPartial)
-        }
+        val mine = personal.first(onPartial)
         if (mine.size >= 8) return mine
         // New install or little history: YouTube's popular feeds, interleaved.
         val mix = if (mine.isEmpty()) popularMix() else runCatching { popularMix() }.getOrDefault(emptyList())
@@ -343,13 +315,8 @@ fun HomeScreen() {
     val tab = tabs[selected]
     val gridStates = vm.gridStates
     val shortsShelf by vm.shortsShelf.collectAsState()
-    // Back on Home (or back from the player) after watching something: follow it.
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycle) {
-        lifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.refreshIfWatchedSince() }
-    }
-    val playing by c.player.state.collectAsState()
-    LaunchedEffect(playing.current?.id) { if (playing.current == null) vm.refreshIfWatchedSince() }
+    // The feed changes only when the user refreshes it (pull down or reselect the Home tab).
+    // Background refresh could replace the feed right as they were about to pick a video.
     com.valortube.android.ui.OnTabReselect(com.valortube.android.ui.HomeRoute) {
         val g = gridStates[tab]
         if (g == null || (g.firstVisibleItemIndex == 0 && g.firstVisibleItemScrollOffset == 0)) vm.pager(tab).load(refresh = true)
@@ -476,7 +443,7 @@ fun FeedGrid(
                 }
                 if (shelfShorts && shorts.isNotEmpty()) videoItems(rest.drop(2), progress)
                 if (state.loadingMore) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.width(28.dp)) }
+                    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.width(28.dp)) }
                 }
                 if (state.moreError != null) item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(state.moreError, onRetry = onRetryMore) }
             }
@@ -511,10 +478,15 @@ private fun HomeHero(video: VideoItem, queue: List<VideoItem>, progress: Float) 
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable { actions.playVideo(video, queue) },
     ) {
+        val candidates = remember(video.id, video.thumbnail, video.isLive, video.isUpcoming, video.isShort, branding.thumbnail) {
+            com.valortube.android.ui.components.thumbnailCandidates(video, branding.thumbnail)
+        }
+        var heroThumb by remember(candidates) { androidx.compose.runtime.mutableIntStateOf(0) }
         AsyncImage(
-            model = branding.thumbnail ?: video.thumbnail,
+            model = candidates.getOrNull(heroThumb),
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onError = { if (heroThumb + 1 < candidates.size) heroThumb++ },
             modifier = Modifier.fillMaxSize(),
         )
         Box(
@@ -588,7 +560,7 @@ fun ShortsShelf(
             items(shorts, key = { it.id }) { ShortCard(it, shorts, Modifier.width(148.dp)) }
             if (loadingMore) item(key = "shorts-loading") {
                 Box(Modifier.width(40.dp).fillParentMaxHeight(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(22.dp))
+                    Spinner(Modifier.size(22.dp))
                 }
             }
         }

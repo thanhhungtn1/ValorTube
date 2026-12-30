@@ -56,6 +56,7 @@ import coil3.compose.AsyncImage
 import com.valortube.android.AppContainer
 import com.valortube.android.data.model.VideoItem
 import com.valortube.android.player.MediaSources
+import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.components.shimmer
 import com.valortube.android.ui.screens.watch.VideoSurface
 import com.valortube.android.ui.theme.StreamTubeTheme
@@ -201,7 +202,7 @@ fun TvCard(
         Column(Modifier.padding(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             if (showPreview) {
-                VideoSurface(player = preview!!.player, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)))
+                VideoSurface(player = preview!!.player, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)), captionAlign = LocalSettings.current.captionAlign)
             } else {
                 AsyncImage(
                     model = video.thumbnail,

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sb_category_sponsor">Tài trợ</string>
+    <string name="sb_category_selfpromo">Quảng cáo miễn phí / tự quảng cáo</string>
+    <string name="sb_category_interaction">Nhắc tương tác</string>
+    <string name="sb_category_intro">Mở đầu / hoạt ảnh mở đầu</string>
+    <string name="sb_category_outro">Màn kết / ghi công</string>
+    <string name="sb_category_preview">Xem trước / tóm tắt</string>
+    <string name="sb_category_filler">Nội dung phụ / trò đùa</string>
+    <string name="sb_category_music_offtopic">Âm nhạc: phần không phải nhạc</string>
+    <string name="sb_category_highlight">Điểm nổi bật</string>
+    <string name="sb_category_sponsor_description">Khuyến mãi trả phí, giới thiệu trả phí và quảng cáo trực tiếp</string>
+    <string name="sb_category_selfpromo_description">Hàng hóa, quyên góp hoặc thông tin về người hợp tác</string>
+    <string name="sb_category_interaction_description">Nhắc nhở thích, đăng ký hoặc theo dõi ở giữa nội dung</string>
+    <string name="sb_category_intro_description">Khoảng nghỉ không có nội dung: tạm dừng, khung tĩnh, hoạt ảnh lặp lại</string>
+    <string name="sb_category_outro_description">Ghi công hoặc khi thẻ kết thúc của YouTube xuất hiện</string>
+    <string name="sb_category_preview_description">Tóm tắt nhanh các tập trước hoặc xem trước nội dung sắp tới</string>
+    <string name="sb_category_filler_description">Cảnh phụ chỉ thêm để lấp chỗ hoặc gây cười</string>
+    <string name="sb_category_music_offtopic_description">Chỉ dùng cho video âm nhạc: các phần không thuộc danh mục khác</string>
+    <string name="sb_category_highlight_description">Phần của video mà nhiều người tìm kiếm nhất</string>
+    <string name="sb_action_skip">Tự động bỏ qua</string>
+    <string name="sb_action_ask">Hiển thị nút bỏ qua</string>
+    <string name="sb_action_show">Hiển thị trên thanh tiến độ</string>
+    <string name="sb_action_off">Tắt</string>
+</resources>

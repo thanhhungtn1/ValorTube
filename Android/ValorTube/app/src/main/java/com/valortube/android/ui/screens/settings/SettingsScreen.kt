@@ -77,7 +77,7 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.Title
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.CircularProgressIndicator
+import com.valortube.android.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -137,6 +137,8 @@ import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
+import com.valortube.android.ui.descriptionRes
+import com.valortube.android.ui.labelRes
 import com.valortube.android.ui.components.AppLogo
 import com.valortube.android.ui.components.BackTopBar
 import com.valortube.android.ui.components.StateMessage
@@ -406,11 +408,12 @@ private fun playerItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
             optionDescriptions = listOf("A full-width bar above the tabs, with title and buttons", "A small video you can drag, pinch to resize and tuck into the screen edge, like the YouTube app"),
         ) { e.set(K.miniPlayerStyle, miniPlayers[it].first) },
         PrefItem.Toggle("Rotate to fullscreen", "Turning the phone sideways opens fullscreen", "Fullscreen opens only from its button", s.rotateToFullscreen) { e.set(K.rotateToFullscreen, it) },
-        PrefItem.Choice("Hide controls after", timeouts.map { "$it seconds" }, timeouts.indexOf(s.controlsTimeoutSec).coerceAtLeast(1)) { e.set(K.controlsTimeoutSec, timeouts[it]) },
+        PrefItem.Choice("Hide controls after", timeouts.map { "$it seconds" }, timeouts.indexOf(s.controlsTimeoutSec).coerceAtLeast(0)) { e.set(K.controlsTimeoutSec, timeouts[it]) },
         PrefItem.Toggle("Show video title in player", "The title shows in the top corner of the player", "The player shows no title", s.showTitleInPlayer) { e.set(K.showTitleInPlayer, it) },
         PrefItem.Toggle("Seek bar preview thumbnails", "Dragging the seek bar shows a preview frame", "Dragging shows only the time", s.seekbarThumbnails) { e.set(K.seekbarThumbnails, it) },
         PrefItem.Toggle("Progress line when controls are hidden", "A thin line stays along the bottom of the video", "The line hides with the controls", s.progressWhenHidden) { e.set(K.progressWhenHidden, it) },
         PrefItem.Toggle("Chapters on the seek bar", "The seek bar is split at chapters", "The seek bar is one line", s.seekbarChapters) { e.set(K.seekbarChapters, it) },
+        PrefItem.Toggle("Hide extra player buttons", "Like, dislike, comments, save, share and More videos are hidden in fullscreen", "The extra buttons show under the fullscreen seek bar", s.hidePlayerActions) { e.set(K.hidePlayerActions, it) },
     )
 }
 
@@ -418,7 +421,7 @@ private fun gestureItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
     val seeks = listOf(5, 10, 15, 20, 30)
     return listOf(
         PrefItem.Group(e.context.getString(R.string.settings_group_taps)),
-        PrefItem.Choice("Double-tap to seek", seeks.map { "$it seconds" }, seeks.indexOf(s.doubleTapSeekSec).coerceAtLeast(1), description = "Double-tap the left or right side of the player to jump back or ahead. Tap again to add more.") { e.set(K.doubleTapSeekSec, seeks[it]) },
+        PrefItem.Choice("Double-tap to seek", seeks.map { "$it seconds" }, seeks.indexOf(s.doubleTapSeekSec).coerceAtLeast(0), description = "Double-tap the left or right side of the player to jump back or ahead. Tap again to add more.") { e.set(K.doubleTapSeekSec, seeks[it]) },
         PrefItem.Toggle("Hold for speed", "Touch and hold the player to play faster", "Holding does nothing", s.holdForSpeed) { e.set(K.holdForSpeed, it) },
         floatChoice("Hold speed", HOLD_SPEEDS, s.holdSpeed, { Format.speed(it) }, enabled = s.holdForSpeed) { e.set(K.holdSpeed, it) },
         PrefItem.Group(e.context.getString(R.string.settings_group_swipe_controls)),
@@ -432,6 +435,7 @@ private fun captionItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listO
     PrefItem.Toggle("Captions on by default", "Captions turn on when a video has them", "Turn captions on from the player", s.captionsByDefault) { e.set(K.captionsByDefault, it) },
     PrefItem.Choice("Preferred language", LANGUAGES.map { if (it.first.isEmpty()) "Same as the app" else it.second }, idx(LANGUAGES, s.captionLanguage), description = "Used when captions turn on automatically. Auto-generated captions are used if no others exist.") { e.set(K.captionLanguage, LANGUAGES[it].first) },
     floatChoice("Caption size", CAPTION_SIZES, s.captionScale, { if (it == 1f) "100% (default)" else "${(it * 100).toInt()}%" }) { e.set(K.captionScale, it) },
+    PrefItem.Choice("Caption alignment", CAPTION_ALIGNS.map { it.replaceFirstChar(Char::uppercase) }, CAPTION_ALIGNS.indexOf(s.captionAlign).coerceAtLeast(0), description = "Where captions sit on the video.") { e.set(K.captionAlign, CAPTION_ALIGNS[it]) },
     PrefItem.Toggle("Caption background", "Captions sit on a dark box", "Captions have an outline and no box", s.captionBackground) { e.set(K.captionBackground, it) },
     PrefItem.Custom("Preview", "") { CaptionPreview(s) },
 )
@@ -460,8 +464,8 @@ private fun sponsorBlockItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
     )
     SbCategory.entries.forEach { cat ->
         items += PrefItem.Choice(
-            cat.label, actions.map { it.label }, actions.indexOf(s.sbAction(cat)),
-            summary = s.sbAction(cat).label, description = cat.description, enabled = s.sbEnabled,
+            e.context.getString(cat.labelRes()), actions.map { e.context.getString(it.labelRes()) }, actions.indexOf(s.sbAction(cat)),
+            summary = e.context.getString(s.sbAction(cat).labelRes()), description = e.context.getString(cat.descriptionRes()), enabled = s.sbEnabled,
             leading = Color(cat.color),
         ) { e.scope.launch { e.c.settings.setSbAction(cat, actions[it]) } }
     }
@@ -646,7 +650,7 @@ internal fun UpdateStatusRow(state: com.valortube.android.data.update.UpdateStat
             com.valortube.android.data.update.UpdateState.Checking,
             is com.valortube.android.data.update.UpdateState.Downloading -> {
                 Box(actionSlot.height(48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spinner(Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
             }
             else -> {
@@ -658,15 +662,25 @@ internal fun UpdateStatusRow(state: com.valortube.android.data.update.UpdateStat
 
 @Composable
 private fun CaptionPreview(s: AppSettings) {
+    val align = com.valortube.android.ui.screens.watch.normalizeCaptionAlign(s.captionAlign)
     Box(
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(12.dp))
             .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF3A4A5A), Color(0xFF1B2530)))),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = when (align) {
+            "left" -> Alignment.BottomStart
+            "right" -> Alignment.BottomEnd
+            else -> Alignment.BottomCenter
+        },
     ) {
         Text(
             "Captions look like this",
             color = Color.White,
             fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.captionScale,
+            textAlign = when (align) {
+                "left" -> androidx.compose.ui.text.style.TextAlign.Start
+                "right" -> androidx.compose.ui.text.style.TextAlign.End
+                else -> androidx.compose.ui.text.style.TextAlign.Center
+            },
             style = if (s.captionBackground) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyLarge.copy(
                 shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f),
             ),
@@ -749,7 +763,7 @@ private fun SponsorBlockStats(s: AppSettings, e: SettingsEnv) {
         when {
             s.sbUserId.isBlank() -> Text("No ID yet.", style = MaterialTheme.typography.bodyMedium)
             r == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+                Spinner(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
                 Text("Loading your statsâ€¦", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             r.isFailure -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -863,7 +877,7 @@ private fun BusyBanner(text: String, modifier: Modifier) {
         modifier.padding(16.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.inverseSurface).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.inverseOnSurface)
+        Spinner(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.inverseOnSurface)
         Spacer(Modifier.width(12.dp))
         Text(text, color = MaterialTheme.colorScheme.inverseOnSurface)
     }
@@ -1224,6 +1238,7 @@ suspend fun importSubscriptions(c: AppContainer, context: Context, uri: Uri): St
 private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 private val HOLD_SPEEDS = listOf(1.5f, 2f, 2.5f, 3f, 4f)
 private val CAPTION_SIZES = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+private val CAPTION_ALIGNS = listOf("left", "center", "right")
 
 /** A choice between fixed numbers; a stored value between two steps selects the nearest. */
 private fun floatChoice(

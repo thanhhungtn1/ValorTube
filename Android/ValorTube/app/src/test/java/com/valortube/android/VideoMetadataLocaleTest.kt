@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import com.valortube.android.data.innertube.J
+import com.valortube.android.data.YouTubeRepository
 import com.valortube.android.util.Format
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.localization.Localization
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +18,21 @@ import java.util.Locale
 class VideoMetadataLocaleTest {
     private fun resources(language: String) = ApplicationProvider.getApplicationContext<Context>().let { ctx ->
         ctx.createConfigurationContext(Configuration(ctx.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) }).resources
+    }
+
+    @Test fun blankContentLanguageFollowsTheDeviceLocale() {
+        val previous = NewPipe.getPreferredLocalization() to NewPipe.getPreferredContentCountry()
+        val previousLocale = Locale.getDefault()
+        try {
+            // A non-English device locale catches a fallback to NewPipe's English default.
+            Locale.setDefault(Locale.forLanguageTag("ru-RU"))
+            YouTubeRepository().setLocale("", "")
+            assertEquals(Localization("ru", "RU"), NewPipe.getPreferredLocalization())
+            assertEquals("RU", NewPipe.getPreferredContentCountry().countryCode)
+        } finally {
+            Locale.setDefault(previousLocale)
+            NewPipe.setupLocalization(previous.first, previous.second)
+        }
     }
 
     @Test fun compactCountersFollowLocaleChanges() {

@@ -3,7 +3,9 @@ package com.valortube.android
 import androidx.compose.ui.test.hasClickAction
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -17,9 +19,13 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -75,6 +81,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
@@ -434,6 +441,180 @@ class ScreensTest {
         waitFor { exists("Newest") }
         settle(5000)
         shot("app_watch_comments")
+    }
+
+    @Test
+    fun topBarConsumesTouchesOverTheFeed() {
+        var feedClicks = 0
+        host {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().clickable { feedClicks++ })
+                com.valortube.android.ui.components.MainTopBar()
+            }
+        }
+        compose.onNodeWithText("Valor Tube").performTouchInput { click() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0, feedClicks)
+        compose.onNodeWithContentDescription("Search").performClick()
+        org.junit.Assert.assertEquals("search:null", opened.last())
+    }
+
+    @Test
+    fun onlyAPullFromTheTopRefreshes() {
+        var refreshes = 0
+        val list = androidx.compose.foundation.lazy.LazyListState(firstVisibleItemIndex = 3)
+        host {
+            com.valortube.android.ui.components.RefreshBox(false, { refreshes++ }, 0.dp, Modifier.fillMaxSize().testTag("feed")) {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), list) {
+                    repeat(30) { item { Box(Modifier.fillMaxWidth().height(100.dp)) } }
+                }
+            }
+        }
+        fun pull() {
+            compose.onNodeWithTag("feed").performTouchInput {
+                down(androidx.compose.ui.geometry.Offset(centerX, height * 0.05f))
+                repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, height * 0.045f)) }
+                up()
+            }
+            compose.waitForIdle()
+        }
+        pull()
+        org.junit.Assert.assertEquals(0, list.firstVisibleItemIndex)
+        org.junit.Assert.assertEquals(0, list.firstVisibleItemScrollOffset)
+        org.junit.Assert.assertEquals(0, refreshes)
+        pull()
+        org.junit.Assert.assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun panelsKeepTouchesFromThePageUnderThem() {
+        var played = 0
+        host {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().clickable { played++ })
+                com.valortube.android.ui.screens.watch.PanelScaffold("Comments", onClose = {}) { Box(Modifier.fillMaxSize().testTag("empty")) }
+            }
+        }
+        compose.onNodeWithTag("empty").performTouchInput { click(bottomCenter - androidx.compose.ui.geometry.Offset(0f, 5f)) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0, played)
+    }
+
+    @Test
+    fun pullingUpFromTheSeekbarStartsPreciseSeeking() {
+        var scrub: Long? = null
+        var sought = -1L
+        var pulled = 0
+        var moved = 0f
+        host {
+            var at by remember { mutableStateOf<Long?>(null) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                com.valortube.android.ui.screens.watch.Seekbar(
+                    0, 0, 100_000, emptyList(), emptyList(), showThumb = true, scrubMs = at,
+                    onScrub = { at = it; scrub = it }, onSeek = { sought = it },
+                    onPullUp = { pulled++ }, onFineDrag = { moved += it }, modifier = Modifier.testTag("bar"),
+                )
+            }
+        }
+        val bar = compose.onNodeWithTag("bar")
+        fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x, y)
+        bar.performTouchInput { down(o(width * 0.2f, centerY)); moveTo(o(width * 0.4f, centerY)); moveTo(o(width * 0.5f, centerY)); up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(50_000.0, sought.toDouble(), 500.0)
+        org.junit.Assert.assertEquals(null, scrub)
+
+        sought = -1
+        bar.performTouchInput {
+            down(o(width * 0.2f, centerY)); moveTo(o(width * 0.5f, centerY))
+            moveTo(o(width * 0.5f, centerY - 60.dp.toPx())); moveTo(o(width * 0.5f + 30f, centerY - 60.dp.toPx())); up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(1, pulled)
+        org.junit.Assert.assertEquals(30f, moved, 0.5f)
+        org.junit.Assert.assertEquals(-1L, sought)
+        org.junit.Assert.assertEquals(50_000.0, scrub!!.toDouble(), 500.0)
+    }
+
+    @Test
+    fun launcherIconFollowsTheAccent() {
+        val app = compose.activity.applicationContext
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        fun shown() = app.packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.name.substringAfterLast('.') }.filter { it == "MainActivity" || it.startsWith("Icon") }
+        org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
+        AppIcon.applyLauncher(app, 0xFF3EA6FF)
+        org.junit.Assert.assertEquals(listOf("IconBlue"), shown())
+        AppIcon.applyLauncher(app, 0xFFF0307E)
+        org.junit.Assert.assertEquals(listOf("IconPink"), shown())
+        AppIcon.applyLauncher(app, 0xFFF0642D)
+        org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
+    }
+
+    @Test
+    fun settingsHidesExtraPlayerButtons() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Hide extra player buttons")
+        compose.onAllNodes(hasText("Hide extra player buttons") and hasClickAction()).onLast().performClick()
+        waitFor(10_000) { c.settings.settings.value.hidePlayerActions }
+        runBlocking { c.settings.set(K.hidePlayerActions, false) }
+        waitFor(10_000) { !c.settings.settings.value.hidePlayerActions }
+    }
+
+    @Test
+    fun extraPlayerButtonsAreHiddenWhenSettingIsOn() {
+        runBlocking { c.settings.set(K.hidePlayerActions, true) }
+        waitFor(10_000) { c.settings.settings.value.hidePlayerActions }
+        host {
+            com.valortube.android.ui.screens.watch.FullscreenActions(
+                com.valortube.android.ui.screens.watch.WatchViewModel(c), c.player.state.value, {}, {},
+            )
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Like")).fetchSemanticsNodes().size)
+        org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Dislike")).fetchSemanticsNodes().size)
+        runBlocking { c.settings.set(K.hidePlayerActions, false) }
+    }
+
+    @Test
+    fun settingsControlsTimeoutShowsTwoSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Hide controls after")
+        compose.onAllNodes(hasText("Hide controls after") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("2 seconds") and hasClickAction()).performClick()
+        waitFor(10_000) { c.settings.settings.value.controlsTimeoutSec == 2 }
+        compose.onNode(hasText("2 seconds")).assertExists()
+        runBlocking { c.settings.set(K.controlsTimeoutSec, 3) }
+    }
+
+    @Test
+    fun settingsDoubleTapSeekShowsFiveSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Double-tap to seek")
+        compose.onAllNodes(hasText("Double-tap to seek") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("5 seconds") and hasClickAction()).performClick()
+        waitFor(10_000) { c.settings.settings.value.doubleTapSeekSec == 5 }
+        compose.onNode(hasText("5 seconds")).assertExists()
+        runBlocking { c.settings.set(K.doubleTapSeekSec, 10) }
+    }
+
+    @Test
+    fun shortsRemembersThePageItWasOn() {
+        val list = (0 until 10).map { VideoItem("short$it", "Short $it", durationSec = 30) }
+        val vm = com.valortube.android.ui.screens.shorts.ShortsViewModel(c, com.valortube.android.ui.ShortsSession(list, 1))
+        vm.extendFrom(4)
+        org.junit.Assert.assertEquals(4, vm.page)
+    }
+
+    @Test
+    fun settingsCaptionAlignmentCanBeChanged() {
+        host { SettingsScreen("captions") }
+        compose.onNode(hasText("Caption alignment")).performClick()
+        settle(600)
+        compose.onNode(hasText("Left") and hasClickAction()).performClick()
+        waitFor(10_000) { c.settings.settings.value.captionAlign == "left" }
+        runBlocking { c.settings.set(K.captionAlign, "center") }
+        waitFor(10_000) { c.settings.settings.value.captionAlign == "center" }
     }
 }
 

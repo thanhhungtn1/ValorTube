@@ -16,9 +16,6 @@ import com.valortube.android.data.prefs.SbCategory
 import com.valortube.android.data.prefs.SegmentAction
 import com.valortube.android.data.prefs.decodeSbActions
 import com.valortube.android.data.prefs.encodeSbActions
-import com.valortube.android.data.services.DaBranding
-import com.valortube.android.data.services.DaThumb
-import com.valortube.android.data.services.selectDeArrowThumbnailTime
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.components.parseTimestamp
 import com.valortube.android.player.QualityOption
@@ -115,44 +112,55 @@ class LogicTest {
         assertTrue(f.allowsVideo(VideoItem("kept", "Not marked")))
     }
 
-    @Test fun deArrowThumbnailRankingAndFallback() {
-        val lockedWins = DaBranding(
-            thumbnails = listOf(
-                DaThumb(timestamp = 12.0, votes = 5, locked = false, original = false),
-                DaThumb(timestamp = 45.12, votes = 1, locked = true, original = false),
-                DaThumb(timestamp = 3.0, votes = 9, locked = false, original = false),
-            )
-        )
-        assertEquals(45.12, selectDeArrowThumbnailTime(lockedWins)!!, 0.001)
+    @Test fun recommendedVideoKeepsTheCurrentOneForPrevious() {
+        fun v(id: String) = VideoItem(id, id)
+        val a = PlayerState(current = v("a"), queue = listOf(v("a")), queueIndex = 0)
+        val b = a.withRecommended(v("b"))
+        assertEquals(listOf("a", "b"), b.queue.map { it.id })
+        assertEquals(1, b.queueIndex)
+        assertTrue(b.hasPrevious)
+        // a second pick keeps the whole way back, and nothing is queued after it: autoplay decides what follows
+        val c = b.copy(current = v("b")).withRecommended(v("c"))
+        assertEquals(listOf("a", "b", "c"), c.queue.map { it.id })
+        assertEquals(c.queue.lastIndex, c.queueIndex)
+        // picking an earlier video again moves it instead of repeating it
+        assertEquals(listOf("b", "c", "a"), c.copy(current = v("c")).withRecommended(v("a")).queue.map { it.id })
+        assertEquals(listOf("a", "b"), PlayerState(current = v("a")).withRecommended(v("b")).queue.map { it.id })
+    }
 
-        val votesWin = DaBranding(
-            thumbnails = listOf(
-                DaThumb(timestamp = 12.0, votes = 2, original = false),
-                DaThumb(timestamp = 3.0, votes = 9, original = false),
-            )
-        )
-        assertEquals(3.0, selectDeArrowThumbnailTime(votesWin)!!, 0.001)
+    @Test fun captionAlignmentMovesTextCuesToTheChosenSide() {
+        val cue = androidx.media3.common.text.Cue.Builder().setText("Hello").setPosition(0f).setPositionAnchor(androidx.media3.common.text.Cue.ANCHOR_TYPE_START).setSize(1f).build()
+        val left = com.valortube.android.ui.screens.watch.alignCaptionCue(cue, "left")
+        assertEquals(android.text.Layout.Alignment.ALIGN_NORMAL, left.textAlignment)
+        assertEquals(androidx.media3.common.text.Cue.ANCHOR_TYPE_START, left.positionAnchor)
+        assertEquals(0.05f, left.position, 0.0001f)
+        assertEquals(androidx.media3.common.text.Cue.DIMEN_UNSET, left.size, 0.0001f)
+        val center = com.valortube.android.ui.screens.watch.alignCaptionCue(cue, "center")
+        assertEquals(android.text.Layout.Alignment.ALIGN_CENTER, center.textAlignment)
+        assertEquals(androidx.media3.common.text.Cue.ANCHOR_TYPE_MIDDLE, center.positionAnchor)
+        assertEquals(0.5f, center.position, 0.0001f)
+        val right = com.valortube.android.ui.screens.watch.alignCaptionCue(cue, "right")
+        assertEquals(android.text.Layout.Alignment.ALIGN_OPPOSITE, right.textAlignment)
+        assertEquals(androidx.media3.common.text.Cue.ANCHOR_TYPE_END, right.positionAnchor)
+        assertEquals(0.95f, right.position, 0.0001f)
+        assertEquals("center", com.valortube.android.ui.screens.watch.normalizeCaptionAlign("top"))
+        assertEquals("right", com.valortube.android.ui.screens.watch.normalizeCaptionAlign("right"))
+    }
 
-        val originalWins = DaBranding(
-            thumbnails = listOf(
-                DaThumb(original = true, votes = 4, locked = true),
-                DaThumb(timestamp = 30.0, votes = 1),
-            )
-        )
-        assertEquals(null, selectDeArrowThumbnailTime(originalWins))
+    @Test fun filmstripMovesTimeWithTheFinger() {
+        val board = com.valortube.android.data.model.StoryboardSet(listOf("u"), 160, 90, 60, 2_000, 5, 5)
+        val scale = com.valortube.android.ui.screens.watch.FilmScale(board, 120_000)
+        assertEquals(12_000L, scale.moved(10_000, -100f, 100f, 120_000))
+        assertEquals(9_000L, scale.moved(10_000, 50f, 100f, 120_000))
+        assertEquals(0L, scale.moved(1_000, 500f, 100f, 120_000))
+        assertEquals(120_000L, scale.moved(119_000, -500f, 100f, 120_000))
+        assertEquals(1_000L, com.valortube.android.ui.screens.watch.FilmScale(null, 20_000).frameMs)
+    }
 
-        val tooEarlySkipped = DaBranding(
-            thumbnails = listOf(
-                DaThumb(timestamp = null, votes = 3),
-                DaThumb(timestamp = 0.0, votes = 2),
-                DaThumb(timestamp = 20.5, votes = 1),
-            )
-        )
-        assertEquals(20.5, selectDeArrowThumbnailTime(tooEarlySkipped)!!, 0.001)
-
-        val randomFrame = DaBranding(randomTime = 0.25, videoDuration = 200.0)
-        assertEquals(50.0, selectDeArrowThumbnailTime(randomFrame)!!, 0.001)
-        assertEquals(null, selectDeArrowThumbnailTime(DaBranding(randomTime = 0.0034, videoDuration = null)))
+    @Test fun theIconFollowsThePickedAccent() {
+        assertEquals(AppIcon.Ember, AppIcon.of(null))
+        AppIcon.entries.forEach { assertEquals(it, AppIcon.of(it.accent)) }
+        assertEquals(AppIcon.Blue, AppIcon.of(0xFF3090F0))
     }
 
     @Test fun historyDayLabels() {

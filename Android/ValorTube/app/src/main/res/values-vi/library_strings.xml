@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_history">Lịch sử</string>
+    <string name="library_view_all">Xem tất cả</string>
+    <string name="library_history_empty">Video bạn xem sẽ xuất hiện ở đây.</string>
+    <string name="library_history_paused">Đã tạm dừng lịch sử xem.</string>
+    <string name="library_more_actions">Thêm thao tác</string>
+    <string name="library_playlists">Danh sách phát</string>
+    <string name="library_new">Mới</string>
+    <string name="library_downloads">Đã tải xuống</string>
+    <string name="library_subscriptions">Đăng ký</string>
+    <string name="library_new_playlist">Danh sách phát mới</string>
+    <string name="library_create">Tạo</string>
+    <string name="library_playlist_created">Đã tạo \"%1$s\"</string>
+    <string name="library_open">Mở</string>
+    <string name="library_not_signed_in">Bạn chưa đăng nhập</string>
+    <string name="library_manage_account">Quản lý tài khoản</string>
+    <string name="library_sign_in_prompt">Đăng nhập để thích, đăng ký và bình luận ›</string>
+    <string name="playlist_watch_later">Xem sau</string>
+    <string name="playlist_liked_videos">Video đã thích</string>
+    <string name="playlist_private">Riêng tư</string>
+    <string name="playlist_private_auto">Riêng tư • Tự động</string>
+    <plurals name="library_files">
+        <item quantity="one">%1$d tệp</item>
+        <item quantity="other">%1$d tệp</item>
+    </plurals>
+    <plurals name="library_channels">
+        <item quantity="one">%1$d kênh</item>
+        <item quantity="other">%1$d kênh</item>
+    </plurals>
+</resources>

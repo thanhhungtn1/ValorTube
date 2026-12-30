@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -67,9 +68,11 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valortube.android.R
+import com.valortube.android.AppIcon
 import com.valortube.android.ui.FormFactor
 import com.valortube.android.ui.LocalActions
 import com.valortube.android.ui.LocalFormFactor
+import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.Animatable
@@ -136,9 +139,10 @@ fun HideOnScrollScaffold(
 @Composable
 fun AppLogo(modifier: Modifier = Modifier, markSize: androidx.compose.ui.unit.Dp = 30.dp, wordSize: Int = 20) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // ytm-rs logo tile: black rounded box with the launcher foreground.
+        // Launcher-style logo tile whose gradient follows the chosen accent.
         Box(
-            Modifier.size(markSize).clip(RoundedCornerShape(markSize / 4f)).background(Color.Black),
+            Modifier.size(markSize).clip(RoundedCornerShape(markSize / 4f))
+                .background(Brush.linearGradient(AppIcon.of(LocalSettings.current.iconAccent).gradient.map { Color(it) })),
             contentAlignment = Alignment.Center,
         ) {
             Image(painterResource(R.mipmap.ic_launcher_foreground), null, Modifier.fillMaxSize())
@@ -166,7 +170,11 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     val actions = LocalActions.current
     val account by com.valortube.android.ui.LocalContainer.current.account.account.collectAsState(initial = null)
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 14.dp, end = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp)
+            // The bar sits over the feed: taking part in touches keeps taps on its empty and logo areas
+            // from reaching it. Nothing is consumed, or a tap on a button that moves a little is lost.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .padding(start = 14.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppLogo(markSize = 28.dp, wordSize = 18)

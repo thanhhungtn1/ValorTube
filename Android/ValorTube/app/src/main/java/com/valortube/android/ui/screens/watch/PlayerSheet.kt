@@ -92,6 +92,7 @@ import com.valortube.android.ui.LocalContainer
 import com.valortube.android.ui.LocalFormFactor
 import com.valortube.android.ui.LocalSettings
 import com.valortube.android.ui.components.rememberBranding
+import com.valortube.android.ui.components.thumbnailCandidates
 import com.valortube.android.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -180,6 +181,22 @@ class SheetProgress(initial: Float) {
     }
 }
 
+internal fun expandedVideoHeight(
+    fs: Boolean,
+    wide: Boolean,
+    fullH: Dp,
+    videoWExpanded: Dp,
+    aspect: Float,
+): Dp {
+    if (fs) return fullH
+    // Cap at 45% height so the panel below the video keeps a usable viewport in short
+    // landscape windows (0.62 starved the comments/chat list to ~20dp — unscrollable).
+    if (wide) return (videoWExpanded / 16f * 9f).coerceAtMost((fullH * 0.45f).coerceAtLeast(0.dp))
+    val maxH = (fullH * 0.6f).coerceAtLeast(0.dp)
+    val minH = (videoWExpanded * 9f / 16f).coerceAtMost(maxH)
+    return (videoWExpanded / aspect).coerceIn(minH, maxH)
+}
+
 @Composable
 fun PlayerSheet(
     manager: PlayerManager,
@@ -253,14 +270,7 @@ fun PlayerSheet(
         val wide = !fs && fullW > 700.dp
         val videoWExpanded = if (fs) fullW else if (wide) fullW * 0.62f else fullW
         val aspect = state.aspectRatio.coerceIn(0.5f, 2.5f)
-        val videoHExpanded = when {
-            fs -> fullH
-            // Cap at 45% height so the panel below the video keeps a usable
-            // viewport in short landscape windows (was 0.62, which starved
-            // the comments/chat list to ~20dp — effectively unscrolable).
-            wide -> (videoWExpanded / 16f * 9f).coerceAtMost(fullH * 0.45f)
-            else -> (videoWExpanded / aspect).coerceIn(videoWExpanded * 9f / 16f, fullH * 0.6f)
-        }
+        val videoHExpanded = expandedVideoHeight(fs, wide, fullH, videoWExpanded, aspect)
         // "youtube": the floating window of YouTube's app (Phone/tablet only); else the classic bar docked above the tabs.
         val floating = !isCar && settings.miniPlayerStyle == "youtube"
         val miniH = miniHeight
@@ -272,7 +282,7 @@ fun PlayerSheet(
         val floatMinY = statusTop + floatMargin
         val floatMaxY = (fullH - bottomBarHeight - floatH - floatMargin).coerceAtLeast(floatMinY)
         val floatXDp = if (sheet.floatX.isNaN()) fullW - floatW - floatMargin else with(density) { sheet.floatX.toDp() }
-        val floatYDp = if (sheet.floatY.isNaN()) floatMaxY else with(density) { sheet.floatY.toDp() }.coerceIn(floatMinY, if (sheet.dismiss > 0f) fullH else floatMaxY)
+        val floatYDp = if (sheet.floatY.isNaN()) floatMaxY else with(density) { sheet.floatY.toDp() }.coerceIn(floatMinY, if (sheet.dismiss > 0f) fullH.coerceAtLeast(floatMinY) else floatMaxY)
         val collapsedTop = if (floating) floatYDp else (fullH - bottomBarHeight - miniH).coerceAtLeast(0.dp)
         val topPad = if (fs || isCar) 0.dp else (statusTop * p).coerceAtLeast(0.dp)
         val sheetHorizPad = if (!floating) (12.dp * (1f - p)).coerceAtLeast(0.dp) else 0.dp
@@ -529,9 +539,17 @@ fun PlayerSheet(
             ) {
                 Box(Modifier.fillMaxSize().padding(end = sideW.coerceAtLeast(0.dp))) {
                     if (state.audioOnly || state.details == null && state.loading) {
+                        val coverBranding = rememberBranding(current)
+                        val candidates = remember(current.id, current.thumbnail, current.isLive, current.isUpcoming, current.isShort, coverBranding.thumbnail) {
+                            thumbnailCandidates(current, coverBranding.thumbnail)
+                        }
+                        var idx by remember(candidates) { mutableIntStateOf(0) }
                         coil3.compose.AsyncImage(
-                            model = current.thumbnail, contentDescription = null,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                            model = candidates.getOrNull(idx),
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            onError = { if (idx + 1 < candidates.size) idx++ },
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                     if (!state.audioOnly) {
@@ -545,7 +563,7 @@ fun PlayerSheet(
                                     }
                                 },
                                 zoom = zoom,
-                                captionScale = settings.captionScale, captionBackground = settings.captionBackground,
+                                captionScale = settings.captionScale, captionBackground = settings.captionBackground, captionAlign = settings.captionAlign,
                                 showCaptions = p > 0.5f,
                             )
                         }
@@ -612,7 +630,7 @@ fun PlayerSheet(
                         exit = androidx.compose.animation.slideOutVertically { it } + fadeOut(),
                     ) {
                         val related = state.details?.related.orEmpty().filterIsInstance<com.valortube.android.data.model.VideoItem>().filter { !it.isShort }
-                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.play(v) }, onClose = { moreVideos = false })
+                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.playRecommended(v) }, onClose = { moreVideos = false })
                     }
                 }
                 // Fullscreen: chapters, comments and the rest open beside the video, as on YouTube.
